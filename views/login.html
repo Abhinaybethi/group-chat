@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0B141A">
+  <meta name="description" content="Log in to Cove and pick up your group conversations where you left off.">
+  <title>Log in · Cove</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/styles.css">
+  <script src="/js/validation.js" defer></script>
+  <script src="/js/form-utils.js" defer></script>
+  <script src="/js/login.js" defer></script>
+</head>
+<body class="auth-page">
+  <a class="skip-link" href="#main-content">Skip to the login form</a>
+
+  <div class="auth-shell">
+    <aside class="brand-panel" aria-label="About Cove">
+      <div class="brand-panel__texture" aria-hidden="true"></div>
+      <div class="brand-panel__inner">
+        <a class="brand" href="/signup" aria-label="Cove home">
+          <span class="brand__mark" aria-hidden="true">
+            <svg viewBox="0 0 64 64" focusable="false">
+              <rect width="64" height="64" rx="17" fill="#00A884"></rect>
+              <path d="M18 22.5A6.5 6.5 0 0 1 24.5 16h15A6.5 6.5 0 0 1 46 22.5v11a6.5 6.5 0 0 1-6.5 6.5H31l-9.4 7.2a1.4 1.4 0 0 1-2.2-1.1V39.6A6.5 6.5 0 0 1 18 34.4z" fill="#0B141A"></path>
+              <circle cx="27" cy="28" r="2.5" fill="#00A884"></circle>
+              <circle cx="34" cy="28" r="2.5" fill="#00A884"></circle>
+              <circle cx="41" cy="28" r="2.5" fill="#00A884"></circle>
+            </svg>
+          </span>
+          <span class="brand__word">cove</span>
+          <span class="brand__phase">Phase 1</span>
+        </a>
+
+        <div class="brand-panel__content">
+          <p class="eyebrow"><span class="eyebrow__dot" aria-hidden="true"></span> Welcome back</p>
+          <h1 class="brand-panel__title">Good conversations<br>pick up right <span>where you left off.</span></h1>
+          <p class="brand-panel__lede">Your groups, your people, your rhythm. Step back into the conversations that matter.</p>
+
+          <div class="chat-preview" aria-hidden="true">
+            <div class="chat-preview__header">
+              <span class="avatar avatar--teal">W</span>
+              <span class="chat-preview__meta">
+                <strong>Weekend crew</strong>
+                <span>6 members · 3 online</span>
+              </span>
+              <span class="chat-preview__pulse"></span>
+            </div>
+            <div class="chat-preview__body">
+              <div class="bubble bubble--in bubble--one">
+                <span class="bubble__author">Meera</span>
+                Saturday at 8? I found a new place near the park.
+                <span class="bubble__time">09:12</span>
+              </div>
+              <div class="bubble bubble--out bubble--two">
+                In. I&rsquo;ll bring the camera.
+                <span class="bubble__time">09:14
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+                    <path d="M18 6 7 17l-5-5"></path>
+                    <path d="m22 10-7.5 7.5L13 16"></path>
+                  </svg>
+                </span>
+              </div>
+              <div class="bubble bubble--in bubble--three">
+                Same here. See you all there!
+                <span class="bubble__time">09:15</span>
+              </div>
+              <div class="typing">
+                <span class="typing__dots"><i></i><i></i><i></i></span>
+                <span class="typing__label">Priya is typing</span>
+              </div>
+            </div>
+          </div>
+
+          <ul class="feature-list">
+            <li class="feature">
+              <span class="feature__icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+                  <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+                  <circle cx="9" cy="7" r="4"></circle>
+                  <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
+                  <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+                </svg>
+              </span>
+              <span class="feature__copy">
+                <strong>Your people, in one place</strong>
+                <span>Every group and every thread, neatly gathered.</span>
+              </span>
+            </li>
+            <li class="feature">
+              <span class="feature__icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+                  <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"></path>
+                  <path d="M19 16l.9 2.1L22 19l-2.1.9L19 22l-.9-2.1L16 19l2.1-.9L19 16z"></path>
+                </svg>
+              </span>
+              <span class="feature__copy">
+                <strong>Calm by design</strong>
+                <span>A focused, low-noise interface built for real conversations.</span>
+              </span>
+            </li>
+            <li class="feature">
+              <span class="feature__icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+                  <rect x="5" y="2" width="14" height="20" rx="3"></rect>
+                  <path d="M11 18h2"></path>
+                </svg>
+              </span>
+              <span class="feature__copy">
+                <strong>Ready for any screen</strong>
+                <span>A responsive foundation for the app arriving in later phases.</span>
+              </span>
+            </li>
+          </ul>
+        </div>
+
+        <p class="brand-panel__footer">Cove · Built for the everyday, not the algorithm.</p>
+      </div>
+    </aside>
+
+    <main class="form-panel" id="main-content">
+      <div class="mobile-topbar">
+        <a class="brand brand--compact" href="/signup" aria-label="Cove home">
+          <span class="brand__mark" aria-hidden="true">
+            <svg viewBox="0 0 64 64" focusable="false">
+              <rect width="64" height="64" rx="17" fill="#00A884"></rect>
+              <path d="M18 22.5A6.5 6.5 0 0 1 24.5 16h15A6.5 6.5 0 0 1 46 22.5v11a6.5 6.5 0 0 1-6.5 6.5H31l-9.4 7.2a1.4 1.4 0 0 1-2.2-1.1V39.6A6.5 6.5 0 0 1 18 34.4z" fill="#0B141A"></path>
+              <circle cx="27" cy="28" r="2.5" fill="#00A884"></circle>
+              <circle cx="34" cy="28" r="2.5" fill="#00A884"></circle>
+              <circle cx="41" cy="28" r="2.5" fill="#00A884"></circle>
+            </svg>
+          </span>
+          <span class="brand__word">cove</span>
+        </a>
+        <span class="chip">Phase 1 preview</span>
+      </div>
+
+      <div class="form-panel__inner">
+        <section class="auth-card auth-card--login" aria-labelledby="login-title">
+          <header class="auth-card__header">
+            <p class="auth-card__eyebrow">Welcome back</p>
+            <h2 id="login-title">Log in to Cove</h2>
+            <p class="auth-card__subtitle">Sign in to return to your groups. This phase validates your details only — sign-in is enabled in Phase 2.</p>
+          </header>
+
+          <form id="login-form" class="auth-form" novalidate>
+            <div class="field">
+              <div class="field__label-row">
+                <label class="field__label" for="identifier">Email or phone number</label>
+                <span class="detect" id="identifier-type" data-type="none">
+                  <span class="detect__dot" aria-hidden="true"></span>
+                  <span class="detect__text" id="identifier-type-label">Auto-detect</span>
+                </span>
+              </div>
+              <div class="control">
+                <span class="control__icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+                    <circle cx="12" cy="12" r="4"></circle>
+                    <path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-3.92 7.94"></path>
+                  </svg>
+                </span>
+                <input class="control__input" id="identifier" name="identifier" type="text" autocomplete="username" inputmode="email" spellcheck="false" autocapitalize="none" placeholder="you@example.com or +91 98765 43210" aria-describedby="identifier-error identifier-hint" required>
+              </div>
+              <p class="field__error" id="identifier-error" aria-live="polite"></p>
+              <p class="field__hint" id="identifier-hint">Enter an email address or a phone number with its country code.</p>
+            </div>
+
+            <div class="field">
+              <label class="field__label" for="password">Password</label>
+              <div class="control">
+                <span class="control__icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+                    <rect width="18" height="11" x="3" y="11" rx="2"></rect>
+                    <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+                  </svg>
+                </span>
+                <input class="control__input" id="password" name="password" type="password" autocomplete="current-password" placeholder="Enter your password" aria-describedby="password-error password-hint" minlength="8" required>
+                <button class="password-toggle" type="button" data-password-toggle="password" aria-label="Show password" aria-pressed="false" aria-controls="password">
+                  <svg class="password-toggle__show" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true">
+                    <path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0"></path>
+                    <circle cx="12" cy="12" r="3"></circle>
+                  </svg>
+                  <svg class="password-toggle__hide" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true">
+                    <path d="m2 2 20 20"></path>
+                    <path d="M6.7 6.7A10.7 10.7 0 0 0 2.06 11.65a1 1 0 0 0 0 .7 10.75 10.75 0 0 0 13.87 5.4"></path>
+                    <path d="M10.4 5.2a10.8 10.8 0 0 1 11.54 6.45 10.8 10.8 0 0 1 0 .7 10.8 10.8 0 0 1-3.17 4.2"></path>
+                    <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"></path>
+                  </svg>
+                </button>
+              </div>
+              <p class="field__error" id="password-error" aria-live="polite"></p>
+              <p class="sr-only" id="password-hint">Enter the password for your account.</p>
+            </div>
+
+            <div class="form-status" id="form-status" role="status" aria-live="polite" hidden></div>
+
+            <button class="btn btn--primary" type="submit" data-submit>
+              <span class="btn__spinner" aria-hidden="true"></span>
+              <span class="btn__label" data-submit-label>Log in</span>
+              <span class="btn__icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+                  <path d="M5 12h14"></path>
+                  <path d="m12 5 7 7-7 7"></path>
+                </svg>
+              </span>
+            </button>
+          </form>
+
+          <p class="auth-switch">New to Cove? <a class="link" href="/signup">Create an account</a></p>
+
+          <p class="privacy-note">
+            <span class="privacy-note__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+                <rect width="18" height="11" x="3" y="11" rx="2"></rect>
+                <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+              </svg>
+            </span>
+            Passwords are never stored, logged or saved in browser storage.
+          </p>
+        </section>
+
+        <p class="form-panel__footer">Frontend preview · Secure authentication arrives in Phase 2</p>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

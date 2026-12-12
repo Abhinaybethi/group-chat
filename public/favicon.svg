@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Cove">
+  <rect width="64" height="64" rx="16" fill="#00A884"/>
+  <path d="M18 22.5A6.5 6.5 0 0 1 24.5 16h15A6.5 6.5 0 0 1 46 22.5v11a6.5 6.5 0 0 1-6.5 6.5H31l-9.4 7.2a1.4 1.4 0 0 1-2.2-1.1V39.6A6.5 6.5 0 0 1 18 34.4z" fill="#0B141A"/>
+  <circle cx="27" cy="28" r="2.6" fill="#00A884"/>
+  <circle cx="34" cy="28" r="2.6" fill="#00A884"/>
+  <circle cx="41" cy="28" r="2.6" fill="#00A884"/>
+</svg>
