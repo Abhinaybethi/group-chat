@@ -1,0 +1,5 @@
+const {createChats,filterChats,addMessage}=require('../public/js/chat-model');
+test('search is case insensitive and trims input',()=>{expect(filterChats(createChats(),' TEAM ').map(c=>c.id)).toEqual(['team']);});
+test('blank and oversized messages are rejected',()=>{const c=createChats()[0];expect(addMessage(c,'  ')).toBeNull();expect(addMessage(c,'a'.repeat(2001))).toBeNull();});
+test('outgoing messages retain text and timestamp only in selected chat',()=>{const c=createChats();const count=c[1].messages.length;const at=new Date('2026-01-01T12:00:00Z');expect(addMessage(c[0],' <script>hello</script> ',at)).toEqual({sender:'You',text:'<script>hello</script>',at:at.toISOString(),out:true});expect(c[1].messages.length).toBe(count);});
+test('demo state is isolated between page loads',()=>{const c=createChats();addMessage(c[0],'hello');expect(createChats()[0].messages.length).toBe(3);});

@@ -200,7 +200,7 @@
         F.setFormStatus(statusElement, data.message || 'Account already exists.', 'error');
       } else if (response.status === 201 && data && data.code === 'ACCOUNT_CREATED') {
         inputs.password.value = '';
-        window.location.assign('/account');
+        window.location.assign('/chat');
       } else {
         F.setFormStatus(
           statusElement,

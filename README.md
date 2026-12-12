@@ -49,3 +49,7 @@ This is a local milestone, **not production certified**. Node 22 built-in SQLite
 ## Next steps
 
 Authenticated chat dashboard, conversations and message persistence; then groups and Socket.IO.
+
+## Phase 3: chat view
+
+Open `/chat` after signing in. Includes searchable demo conversations, local message composer, timestamps, responsive navigation and scroll controls. Messages are in-memory previews only and reset on reload; no delivery or messaging API exists yet.

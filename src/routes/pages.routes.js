@@ -11,4 +11,8 @@ router.get('/', (req, res) => res.redirect(302, '/signup'));
 router.get('/signup', (req, res) => sendView(res, 'signup.html'));
 router.get('/login', (req, res) => sendView(res, 'login.html'));
 router.get('/account', (req, res) => sendView(res, 'account.html'));
+router.get('/chat', (req, res) => {
+  if (!require('../auth/session').currentSession(req, req.app.locals.store)) return res.redirect(302, '/login');
+  sendView(res, 'chat.html');
+});
 module.exports = router;

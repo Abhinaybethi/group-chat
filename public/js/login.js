@@ -120,7 +120,7 @@
         F.focusFirstInvalid(form);
       } else if (response.ok && data && data.code === 'LOGIN_SUCCESS') {
         inputs.password.value = '';
-        window.location.assign('/account');
+        window.location.assign('/chat');
       } else if (response.status === 401 || response.status === 429) {
         F.setFormStatus(statusElement, (data && data.message) || 'Sign-in failed.', 'error');
       } else {
