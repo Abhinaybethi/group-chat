@@ -188,7 +188,7 @@
         data = null;
       }
 
-      if (response.status === 422 && data && data.errors) {
+      if ((response.status === 422 || response.status === 409) && data && data.errors && Object.keys(data.errors).length) {
         paintErrors(data.errors);
         F.setFormStatus(
           statusElement,
@@ -196,13 +196,11 @@
           'error'
         );
         F.focusFirstInvalid(form);
-      } else if (
-        response.ok &&
-        data &&
-        data.code === 'AUTH_NOT_IMPLEMENTED' &&
-        data.message
-      ) {
-        F.setFormStatus(statusElement, data.message, 'info');
+      } else if (response.status === 409 && data) {
+        F.setFormStatus(statusElement, data.message || 'Account already exists.', 'error');
+      } else if (response.status === 201 && data && data.code === 'ACCOUNT_CREATED') {
+        inputs.password.value = '';
+        window.location.assign('/account');
       } else {
         F.setFormStatus(
           statusElement,
