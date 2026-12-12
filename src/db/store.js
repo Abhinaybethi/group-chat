@@ -22,6 +22,11 @@ function createStore(filename = path.join(process.cwd(), 'data', 'cove.sqlite'))
     'CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);',
     'CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);'
   ].join(' '));
+  db.exec("CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, name TEXT NOT NULL); CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), conversation_id TEXT NOT NULL REFERENCES conversations(id), message TEXT NOT NULL CHECK(length(message) BETWEEN 1 AND 2000), created_at TEXT NOT NULL); CREATE INDEX IF NOT EXISTS idx_messages_chat ON messages(conversation_id, created_at, id); INSERT OR IGNORE INTO conversations VALUES ('team','Project Team'),('design','Design Studio'),('friends','Weekend Crew');");
+  const rooms = db.prepare('SELECT id,name FROM conversations ORDER BY name');
+  const room = db.prepare('SELECT id FROM conversations WHERE id=?');
+  const insertMessage = db.prepare('INSERT INTO messages VALUES (?,?,?,?,?)');
+  const history = db.prepare('SELECT m.id,m.user_id,m.message,m.created_at,u.full_name FROM messages m JOIN users u ON u.id=m.user_id WHERE m.conversation_id=? ORDER BY m.created_at DESC,m.id DESC LIMIT 100');
   const insertUser = db.prepare('INSERT INTO users(id, full_name, email, phone, country, password_hash) VALUES (?, ?, ?, ?, ?, ?)');
   const byEmail = db.prepare('SELECT * FROM users WHERE email = ?');
   const byPhone = db.prepare('SELECT * FROM users WHERE phone = ?');
@@ -52,6 +57,14 @@ function createStore(filename = path.join(process.cwd(), 'data', 'cove.sqlite'))
     },
     revokeSession(tokenHash) { deleteSession.run(tokenHash); },
     cleanExpiredSessions() { cleanSessions.run(Date.now()); },
+    listConversations() { return rooms.all(); },
+    hasConversation(id) { return !!room.get(id); },
+    listMessages(id) { return history.all(id).reverse().map(m=>({id:m.id,userId:m.user_id,text:m.message,at:m.created_at,sender:m.full_name})); },
+    createMessage(conversationId,user,text) {
+      const id=crypto.randomUUID(), at=new Date().toISOString();
+      insertMessage.run(id,user.id,conversationId,text,at);
+      return {id,userId:user.id,text,at,sender:user.fullName};
+    },
     close() { db.close(); }
   };
 }

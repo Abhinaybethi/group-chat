@@ -6,6 +6,7 @@ const { notFound, errorHandler } = require('./middleware/errors');
 const pageRoutes = require('./routes/pages.routes');
 const { createAuthRouter } = require('./routes/auth.routes');
 const { createStore } = require('./db/store');
+const {createChatRouter}=require('./routes/chat.routes');
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 
 function createApp(options = {}) {
@@ -26,6 +27,7 @@ function createApp(options = {}) {
   app.use(express.static(PUBLIC_DIR, { index: false, etag: true, maxAge: 0 }));
   app.use(pageRoutes);
   app.use(createAuthRouter(store));
+  app.use('/api/chat',createChatRouter(store));
   app.use(notFound);
   app.use(errorHandler);
   return app;
