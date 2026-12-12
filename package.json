@@ -1,8 +1,8 @@
 {
   "name": "group-chat-app",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Cove — a premium, WhatsApp-inspired group chat application. Phase 1: responsive signup and login frontend with shared validation.",
+  "description": "Cove — group chat application with secure signup, login and persistent SQLite sessions.",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
@@ -11,13 +11,13 @@
     "test:watch": "jest --watch"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.13.0"
   },
   "keywords": [
     "group-chat",
     "express",
-    "vanilla-javascript",
-    "authentication-ui"
+    "authentication",
+    "sqlite"
   ],
   "dependencies": {
     "express": "^5.3.0"

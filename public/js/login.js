@@ -118,13 +118,11 @@
           'error'
         );
         F.focusFirstInvalid(form);
-      } else if (
-        response.ok &&
-        data &&
-        data.code === 'AUTH_NOT_IMPLEMENTED' &&
-        data.message
-      ) {
-        F.setFormStatus(statusElement, data.message, 'info');
+      } else if (response.ok && data && data.code === 'LOGIN_SUCCESS') {
+        inputs.password.value = '';
+        window.location.assign('/account');
+      } else if (response.status === 401 || response.status === 429) {
+        F.setFormStatus(statusElement, (data && data.message) || 'Sign-in failed.', 'error');
       } else {
         F.setFormStatus(
           statusElement,

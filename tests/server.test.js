@@ -7,7 +7,7 @@ let server;
 let baseUrl;
 
 beforeAll(async () => {
-  server = http.createServer(createApp());
+  server = http.createServer(createApp({ databasePath: ':memory:' }));
   await new Promise((resolve) => {
     server.listen(0, '127.0.0.1', resolve);
   });
@@ -20,6 +20,7 @@ afterAll(async () => {
     server.closeAllConnections();
   }
   await new Promise((resolve) => server.close(resolve));
+  server.listeners('request')[0].locals.store.close();
 });
 
 describe('Express routes', () => {
@@ -30,7 +31,7 @@ describe('Express routes', () => {
     expect(response.status).toBe(200);
     expect(body.status).toBe('ok');
     expect(body.service).toBe('group-chat-app');
-    expect(body.phase).toBe(1);
+    expect(body.phase).toBe(2);
     expect(typeof body.uptimeSeconds).toBe('number');
     expect(response.headers.get('cache-control')).toBe('no-store');
   });
@@ -89,57 +90,23 @@ describe('Express routes', () => {
     expect(body.errors.password).toBeTruthy();
   });
 
-  test('POST /signup validates successfully without creating an account', async () => {
-    const response = await fetch(baseUrl + '/signup', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        fullName: 'Aarav Sharma',
-        email: 'aarav@example.com',
-        phone: '+91 98765 43210',
-        country: 'IN',
-        password: 'CoveChat2026'
-      })
-    });
-
+  test('valid signup creates account and duplicate is rejected', async () => {
+    const payload = { fullName: 'Aarav Sharma', email: 'aarav@example.com', phone: '+91 98765 43210', country: 'IN', password: 'CoveChat2026' };
+    const response = await fetch(baseUrl + '/signup', { method:'POST', headers: {'Content-Type':'application/json'}, body:JSON.stringify(payload) });
+    expect(response.status).toBe(201);
     const body = await response.json();
-
-    expect(response.status).toBe(200);
-    expect(body.ok).toBe(true);
-    expect(body.validated).toBe(true);
-    expect(body.authenticated).toBe(false);
-    expect(body.code).toBe('AUTH_NOT_IMPLEMENTED');
-    expect(body.phase).toBe(2);
-    expect(body.message).toMatch(/Phase 2/);
-    expect(body.message).toMatch(/nothing was saved/i);
-    expect(JSON.stringify(body)).not.toContain('CoveChat2026');
-    expect(body).not.toHaveProperty('password');
-    expect(body).not.toHaveProperty('token');
+    expect(body.code).toBe('ACCOUNT_CREATED');
+    expect(body.authenticated).toBe(true);
+    expect(JSON.stringify(body)).not.toContain(payload.password);
+    const duplicate = await fetch(baseUrl + '/signup', { method:'POST', headers: {'Content-Type':'application/json'}, body:JSON.stringify(payload) });
+    expect(duplicate.status).toBe(409);
   });
 
-  test('POST /login rejects an invalid identifier and accepts a valid one', async () => {
-    const invalid = await fetch(baseUrl + '/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ identifier: 'not-an-identifier', password: 'CoveChat2026' })
-    });
-    const invalidBody = await invalid.json();
-
+  test('POST /login validates identifier and rejects wrong password', async () => {
+    const invalid = await fetch(baseUrl + '/login', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({identifier:'not-an-identifier',password:'CoveChat2026'})});
     expect(invalid.status).toBe(422);
-    expect(invalidBody.errors.identifier).toBeTruthy();
-
-    const valid = await fetch(baseUrl + '/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ identifier: '+91 98765 43210', password: 'CoveChat2026' })
-    });
-    const validBody = await valid.json();
-
-    expect(valid.status).toBe(200);
-    expect(validBody.code).toBe('AUTH_NOT_IMPLEMENTED');
-    expect(validBody.authenticated).toBe(false);
-    expect(validBody.message).toMatch(/Phase 2/);
-    expect(JSON.stringify(validBody)).not.toContain('CoveChat2026');
+    const wrong = await fetch(baseUrl + '/login', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({identifier:'aarav@example.com',password:'WrongPassword2026'})});
+    expect(wrong.status).toBe(401);
   });
 
   test('returns 404 for unknown pages and 400 for malformed JSON', async () => {

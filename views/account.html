@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <title>Cove | Your account</title>
+  <style>
+    :root{font-family:system-ui,-apple-system,sans-serif;color-scheme:dark}
+    body{background:#0b141a;color:#e9edef;margin:0;min-height:100vh;display:grid;place-items:center}
+    main{width:min(460px,calc(100% - 48px));background:#111b21;padding:36px;border-radius:18px;border:1px solid #253840}
+    h1{font-size:1.7rem} p{line-height:1.6;color:#b8c9cf}
+    button{background:#00a884;border:0;border-radius:9px;padding:12px 20px;color:#06231d;font-weight:700;cursor:pointer}
+    button:focus-visible{outline:3px solid #e9edef;outline-offset:3px}
+    #message{min-height:24px}
+  </style>
+  <script src="/js/account.js" defer></script>
+</head>
+<body>
+  <main>
+    <p>COVE / ACCOUNT</p>
+    <h1 id="greeting">Checking your session…</h1>
+    <p id="details"></p>
+    <p>Your account is ready. Group messaging is coming in the next milestone.</p>
+    <button id="logout" type="button">Log out</button>
+    <p id="message" role="status" aria-live="polite"></p>
+  </main>
+</body>
+</html>

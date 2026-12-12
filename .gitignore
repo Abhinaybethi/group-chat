@@ -30,3 +30,9 @@ desktop.ini
 *.local
 dist/
 tmp/
+
+# Local SQLite database and journal files
+data/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
