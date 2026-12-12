@@ -26,7 +26,7 @@ function createStore(filename = path.join(process.cwd(), 'data', 'cove.sqlite'))
   const rooms = db.prepare('SELECT id,name FROM conversations ORDER BY name');
   const room = db.prepare('SELECT id FROM conversations WHERE id=?');
   const insertMessage = db.prepare('INSERT INTO messages VALUES (?,?,?,?,?)');
-  const history = db.prepare('SELECT m.id,m.user_id,m.message,m.created_at,u.full_name FROM messages m JOIN users u ON u.id=m.user_id WHERE m.conversation_id=? ORDER BY m.created_at DESC,m.id DESC LIMIT 100');
+  const history = db.prepare('SELECT m.id,m.user_id,m.message,m.created_at,u.full_name FROM messages m JOIN users u ON u.id=m.user_id WHERE m.conversation_id=? ORDER BY m.created_at ASC,m.id ASC');
   const insertUser = db.prepare('INSERT INTO users(id, full_name, email, phone, country, password_hash) VALUES (?, ?, ?, ?, ?, ?)');
   const byEmail = db.prepare('SELECT * FROM users WHERE email = ?');
   const byPhone = db.prepare('SELECT * FROM users WHERE phone = ?');
@@ -59,7 +59,7 @@ function createStore(filename = path.join(process.cwd(), 'data', 'cove.sqlite'))
     cleanExpiredSessions() { cleanSessions.run(Date.now()); },
     listConversations() { return rooms.all(); },
     hasConversation(id) { return !!room.get(id); },
-    listMessages(id) { return history.all(id).reverse().map(m=>({id:m.id,userId:m.user_id,text:m.message,at:m.created_at,sender:m.full_name})); },
+    listMessages(id) { return history.all(id).map(m=>({id:m.id,userId:m.user_id,text:m.message,at:m.created_at,sender:m.full_name})); },
     createMessage(conversationId,user,text) {
       const id=crypto.randomUUID(), at=new Date().toISOString();
       insertMessage.run(id,user.id,conversationId,text,at);
