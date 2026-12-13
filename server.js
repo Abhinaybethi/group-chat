@@ -1,5 +1,5 @@
 'use strict';
-const {attachLive}=require('./src/chat/live');
+const {attachLive}=require('./src/socket-io');
 const { createApp } = require('./src/app');
 const port = Number.parseInt(process.env.PORT, 10) || 3000;
 const host = process.env.HOST || '127.0.0.1';

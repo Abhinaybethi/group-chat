@@ -148,3 +148,61 @@ Run them with `npx jest tests/socket.test.js --runInBand` or the full suite with
 - Sessions are re-checked per event and per broadcast, but the background sweep runs every 10 seconds; an idle expired socket may remain open until the next sweep or event.
 - There is no per-connection rate limiting or connection-count cap yet.
 - Identity is tied to the session cookie, so session theft is still the primary risk; protect cookies with HTTPS/WSS and consider rotating sessions on privilege changes.
+
+## Phase 10: modular Socket.IO architecture
+
+The Socket.IO backend now lives under `src/socket-io/`. `src/chat/live.js` was removed, and `server.js` imports the new entry point. Authentication, REST routes, the SQLite schema, message persistence and the frontend are unchanged.
+
+### Folder structure
+
+```text
+src/socket-io/
+├── index.js          # attachLive(): singleton wiring, app.locals, shutdown
+├── middleware.js     # origin gate, cookie/session authentication, room helpers
+├── broadcast.js      # message.created broadcaster
+├── lifecycle.js      # logout disconnect and expired-session sweep
+└── handlers/
+    └── chat.js       # chat:ready, chat:join, chat:ping
+```
+
+### Module responsibilities
+
+| Module | Responsibility |
+| --- | --- |
+| `index.js` | Creates the single Socket.IO `Server` on the existing HTTP server, registers middleware/handlers, wires broadcasting and lifecycle, exposes `app.locals`, and owns `close(cb)`. |
+| `middleware.js` | `allowRequest` same-origin gate, `authenticate(store)` namespace middleware, `requireSession(socket, store)` re-checks, and `roomName(id)`. |
+| `broadcast.js` | `createBroadcast(io, store)` returns the `message.created` broadcaster, validating room members' sessions before emitting. |
+| `lifecycle.js` | `disconnectSession(io, tokenHash)` for immediate logout, and `startSessionSweep(io, store)` with a stoppable 10s timer. |
+| `handlers/chat.js` | Registers `chat:ready`, `chat:join` (with room validation) and `chat:ping` (with acknowledgement) for each connection. |
+
+### Initialization flow
+
+1. `server.js` creates the Express app and calls `app.listen()` on the existing port.
+2. `attachLive(server, app)` is called once and returns `{ io, broadcast, disconnectSession, close }`.
+3. `index.js` attaches Socket.IO to that same HTTP server (no second server or port), installs `allowRequest` and `authenticate`, and routes each connection to `registerChatHandlers`.
+4. `app.locals.broadcastMessage` and `app.locals.disconnectSession` are set, so `chat.routes.js` and `auth.routes.js` keep their existing integration points. REST remains the only message write path.
+5. `close(cb)` stops the sweep timer, removes the `app.locals` hooks, and calls `io.close(cb)`, which also closes the HTTP server. Shutdown is idempotent.
+
+A guard returns the existing handle if `attachLive()` is called twice for the same app, so only one Socket.IO server instance is created.
+
+### Authentication and broadcasting architecture
+
+- The handshake cookie is validated against SQLite in `middleware.js`; missing, malformed, tampered or expired sessions are rejected with `{ code: 'UNAUTHENTICATED' }`.
+- `socket.data.userId` and `socket.data.tokenHash` come only from the resolved session. Handshake `auth` and event payload identity fields are ignored.
+- `chat:join` re-checks the session and the conversation, then joins `conversation:<id>`.
+- The REST POST persists the message first, then calls `app.locals.broadcastMessage`, which re-validates room members and emits `message.created` to the conversation room only.
+- Logout revokes the session and calls `disconnectSession(tokenHash)`; a periodic sweep drops sessions that expire without a logout.
+
+### Verification results
+
+- Baseline before refactor: **43 tests passed, 6 suites**.
+- After refactor: **46 tests passed, 6 suites** (`npm test -- --runInBand`), including **15 Socket.IO tests**.
+- `npx jest --runInBand --detectOpenHandles`: **46 passed, no open handles reported**.
+- Two-browser acceptance with separate authenticated sessions: both reached **Live**, the message appeared **1× in each browser**, **0 console errors**, exactly **1 stored row**, and no error markers in the server log.
+
+### Refactor limitations
+
+- Everything still runs in a single Node process; multi-instance deployments need a Socket.IO adapter such as Redis.
+- Rooms remain public to signed-in users; there are no private or per-user rooms.
+- The 10-second sweep means an idle expired socket can survive until the next sweep or event.
+- No per-connection rate limiting or connection-count cap is implemented.

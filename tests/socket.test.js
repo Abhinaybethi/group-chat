@@ -1,7 +1,7 @@
 'use strict';
 const crypto = require('node:crypto');
 const { createApp } = require('../src/app');
-const { attachLive } = require('../src/chat/live');
+const { attachLive } = require('../src/socket-io');
 const { io: createClient } = require('socket.io-client');
 
 let app;
@@ -68,13 +68,17 @@ function once(socket, event) {
   });
 }
 
-function ping(socket, payload) {
+function emitAck(socket, event, payload) {
   return new Promise((resolve, reject) => {
-    socket.timeout(4000).emit('chat:ping', payload, (error, response) => {
+    socket.timeout(4000).emit(event, payload, (error, response) => {
       if (error) return reject(error);
       resolve(response);
     });
   });
+}
+
+function ping(socket, payload) {
+  return emitAck(socket, 'chat:ping', payload);
 }
 
 async function waitUntil(predicate, label, timeout = 4000) {
@@ -262,5 +266,38 @@ describe('Socket authentication security', () => {
     // ...but is refused when the handshake comes from another origin.
     const error = await rejectConnection(cookie, { origin: 'http://attacker.example' });
     expect(error.message).toBe('websocket error');
+  });
+});
+
+describe('modular Socket.IO architecture', () => {
+  test('initialization is a singleton with preserved app interfaces', () => {
+    expect(attachLive(server, app)).toBe(live);
+    expect(app.locals.socketIO).toBe(live);
+    expect(app.locals.broadcastMessage).toBe(live.broadcast);
+    expect(app.locals.disconnectSession).toBe(live.disconnectSession);
+    expect(live.io).toBeTruthy();
+  });
+
+  test('close stops lifecycle management and shuts the HTTP server cleanly', async () => {
+    await new Promise((resolve) => live.close(resolve));
+
+    expect(server.listening).toBe(false);
+    expect(app.locals.broadcastMessage).toBeUndefined();
+    expect(app.locals.disconnectSession).toBeUndefined();
+    expect(app.locals.socketIO).toBeUndefined();
+
+    // Shutdown is idempotent so server.js and tests can both call it.
+    await new Promise((resolve) => live.close(resolve));
+    expect(server.listening).toBe(false);
+  });
+
+  test('chat:join validates conversation rooms', async () => {
+    const { cookie } = await signup('modular-join@example.com', '9876500020');
+    const socket = await connect(cookie);
+
+    expect(await emitAck(socket, 'chat:join', { conversationId: 'missing' }))
+      .toEqual({ ok: false, code: 'CHAT_NOT_FOUND' });
+    expect(await emitAck(socket, 'chat:join', { conversationId: 'team' }))
+      .toEqual({ ok: true, conversationId: 'team' });
   });
 });

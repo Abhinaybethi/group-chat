@@ -1,0 +1,51 @@
+'use strict';
+const { currentSession } = require('../auth/session');
+
+/**
+ * Engine.IO handshake gate. Browsers always send Origin on a WebSocket
+ * handshake, so a cross-site origin is rejected here. Requests without an
+ * Origin header (same-origin polling, Node clients) still need a valid
+ * session cookie in `authenticate()`.
+ */
+function allowRequest(req, callback) {
+  const origin = req.headers.origin;
+  if (origin) {
+    const expected = (req.socket.encrypted ? 'https' : 'http') + '://' + req.headers.host;
+    if (origin !== expected) return callback('origin rejected', false);
+  }
+  callback(null, true);
+}
+
+/**
+ * Namespace middleware. Identity comes exclusively from the HttpOnly session
+ * cookie validated against SQLite; client-provided values are never trusted.
+ */
+function authenticate(store) {
+  return function authenticateSocket(socket, next) {
+    const session = currentSession(socket.request, store);
+    if (!session) {
+      const error = new Error('Unauthenticated');
+      error.data = { code: 'UNAUTHENTICATED' };
+      return next(error);
+    }
+    socket.data.user = session.user;
+    socket.data.userId = session.user.id;
+    socket.data.tokenHash = session.tokenHash;
+    next();
+  };
+}
+
+/**
+ * Re-check the session for an already-connected socket. Used by event
+ * handlers and by the broadcast/lifecycle paths so revoked or expired
+ * sessions lose access immediately.
+ */
+function requireSession(socket, store) {
+  return currentSession(socket.request, store);
+}
+
+function roomName(conversationId) {
+  return 'conversation:' + conversationId;
+}
+
+module.exports = { allowRequest, authenticate, requireSession, roomName };
