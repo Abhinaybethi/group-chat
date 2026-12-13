@@ -114,3 +114,37 @@ The chat page loads `/socket.io/socket.io.js` and initializes with `const socket
 - History is still returned in full (no cursor pagination) and posting is not idempotent.
 - Logout disconnects the matching socket immediately; expired sessions are swept every 10 seconds rather than pushed at the exact expiry instant.
 - Login throttling is per process. Use HTTPS/WSS in production so the Secure session cookie is sent.
+
+## Phase 9: Socket authentication security
+
+Phase 9 audits and hardens Socket.IO authentication. The transport was not rewritten; the goal was to prove that a socket cannot choose, inherit or spoof an identity.
+
+### Source of truth
+
+- The only credential is the HttpOnly `cove_session` cookie sent with the handshake request. The server extracts the opaque token, hashes it with SHA-256 and resolves the user through `store.getSession()`, which also enforces `expires_at > now`.
+- `io.use()` rejects the connection with `connect_error` and `{ code: 'UNAUTHENTICATED' }` when the cookie is missing, malformed, tampered with, unknown or expired. There is no fallback to query strings, `socket.handshake.auth` or custom headers.
+- `socket.data.userId` is written only from the resolved session. `chat:ready`, `chat:ping` and `message.created` all use that server-side value; identity fields supplied by the client in the handshake `auth` object or in an event payload are ignored.
+- `chat:ping` re-reads the session on every call. If the session was revoked or expired after the handshake, the acknowledgement is `{ ok: false, code: 'UNAUTHENTICATED' }` and the socket is disconnected.
+- `allowRequest` rejects handshakes whose `Origin` header does not match the serving origin, so a different site cannot open a socket with a visitor's cookie. Requests without `Origin` (same-origin polling, Node clients) still require a valid session cookie.
+- `broadcast()` re-validates each room member's session before emitting, and a periodic sweep disconnects expired sessions within 10 seconds.
+- Logout revokes the session row and calls `disconnectSession(tokenHash)`, closing exactly the sockets authenticated with that token.
+
+### Regression coverage
+
+`tests/socket.test.js` contains focused security tests for:
+
+1. Missing session cookie.
+2. Malformed, tampered and unknown session cookies.
+3. Expired sessions, plus a session revoked while a socket is connected.
+4. User-ID impersonation through both handshake `auth` and event payloads, and attempts to use `auth` instead of a cookie.
+5. Cross-origin handshakes (the same cookie succeeds from the application origin and fails from `http://attacker.example`).
+6. Logout invalidating the corresponding socket connection.
+
+Run them with `npx jest tests/socket.test.js --runInBand` or the full suite with `npm test -- --runInBand`.
+
+### Remaining limitations
+
+- Origin validation uses the request `Host` header, consistent with the REST origin checks. A reverse proxy should preserve the correct host and terminate HTTPS/WSS.
+- Sessions are re-checked per event and per broadcast, but the background sweep runs every 10 seconds; an idle expired socket may remain open until the next sweep or event.
+- There is no per-connection rate limiting or connection-count cap yet.
+- Identity is tied to the session cookie, so session theft is still the primary risk; protect cookies with HTTPS/WSS and consider rotating sessions on privilege changes.
