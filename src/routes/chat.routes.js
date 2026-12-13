@@ -20,7 +20,9 @@ function createChatRouter(store){
  router.post('/conversations/:id/messages',(req,res)=>{
   const text=typeof req.body?.message==='string'?req.body.message.trim():'';
   if(!text||text.length>2000)return res.status(422).json({ok:false,code:'INVALID_MESSAGE'});
-  return res.status(201).json({ok:true,message:store.createMessage(req.params.id,req.chatUser,text)});
+  const message=store.createMessage(req.params.id,req.chatUser,text);
+  req.app.locals.broadcastMessage?.(req.params.id,message);
+  return res.status(201).json({ok:true,message});
  });
  return router;
 }
