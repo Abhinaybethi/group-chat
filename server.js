@@ -13,8 +13,9 @@ const server = app.listen(port, host, () => {
 const live=attachLive(server,app);
 function shutdown(signal) {
   console.log('Received ' + signal + '. Closing server.');
-  live.close();
-  server.close(() => { app.locals.store.close(); process.exit(0); });
+  // io.close closes the HTTP server it is attached to, so wait for it before
+  // releasing the store rather than calling server.close a second time.
+  live.close(() => { app.locals.store.close(); process.exit(0); });
   setTimeout(() => process.exit(1), 5000).unref();
 }
 process.on('SIGINT', () => shutdown('SIGINT'));

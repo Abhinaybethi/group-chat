@@ -34,9 +34,11 @@ function currentSession(req, store) {
 }
 function endSession(req, res, store) {
   const token = readSessionToken(req);
-  if (token) store.revokeSession(fingerprint(token));
+  const tokenHash = token ? fingerprint(token) : null;
+  if (tokenHash) store.revokeSession(tokenHash);
   const options = cookieOptions();
   delete options.maxAge;
   res.clearCookie(COOKIE_NAME, options);
+  return tokenHash;
 }
 module.exports = { startSession, currentSession, endSession, COOKIE_NAME };

@@ -48,7 +48,7 @@ This is a local milestone, **not production certified**. Node 22 built-in SQLite
 
 ## Next steps
 
-Authenticated chat dashboard, conversations and message persistence; then groups and Socket.IO.
+Authenticated chat dashboard, conversations and message persistence are complete. Remaining: groups, private rooms and horizontal scaling.
 
 ## Phase 3: chat view
 
@@ -65,3 +65,52 @@ GET /api/chat/conversations/:id/messages returns all stored messages in chronolo
 ## Phase 6: WebSockets
 
 The same HTTP server exposes /ws/chat. Authenticated same-origin clients receive message.created events after REST persistence. All three rooms are public to signed-in users. Clients deduplicate by message ID and reload history on reconnect. No polling or private rooms; single-process broadcast only. Use HTTPS/WSS for deployment.
+
+## Phase 7: Socket.IO
+
+The native `ws` implementation has been replaced by Socket.IO 4 on the **same** HTTP server and port (`3000` by default). No extra port or HTTP server is created.
+
+### Setup
+
+```bash
+npm ci
+npm test -- --runInBand
+npm start
+```
+
+`npm start` serves the app and the bundled client at `/socket.io/socket.io.js`. `socket.io` is a runtime dependency and `socket.io-client` is a dev dependency used by the integration tests.
+
+### Authentication and rooms
+
+- The Socket.IO handshake reuses the existing HttpOnly `cove_session` cookie. `currentSession()` validates the token against SQLite before a socket is accepted.
+- Cross-site origins are rejected by `allowRequest`; a connection without a valid session fails with `connect_error` carrying `{ code: 'UNAUTHENTICATED' }`.
+- Every authenticated socket joins a `conversation:<id>` room for each existing public conversation. The REST endpoints remain unchanged and are still the write path.
+- `app.locals.broadcastMessage(conversationId, message)` is preserved, so `chat.routes.js` continues to broadcast only after `store.createMessage()` has persisted the row.
+
+### Event contracts
+
+Server to client:
+
+| Event | Payload |
+| --- | --- |
+| `chat:ready` | `{ ok: true, userId, conversations: string[] }` |
+| `message.created` | `{ type: 'message.created', conversationId, message: { id, userId, text, at, sender } }` |
+
+Client to server (with acknowledgement):
+
+| Event | Payload | Acknowledgement |
+| --- | --- | --- |
+| `chat:join` | `{ conversationId }` | `{ ok: true, conversationId }` or `{ ok: false, code: 'CHAT_NOT_FOUND' \| 'UNAUTHENTICATED' }` |
+| `chat:ping` | `{ nonce? }` | `{ ok: true, pong: true, userId, echo, at }` or `{ ok: false, code: 'UNAUTHENTICATED' }` |
+
+### Frontend behaviour
+
+The chat page loads `/socket.io/socket.io.js` and initializes with `const socket = io();`. It shows a connection chip for **Live**, **Connecting**, **Reconnecting** and **Offline**, handles `connect`, `disconnect`, `connect_error` and `message.created`, renders incoming messages immediately, deduplicates by database message ID, preserves scroll position while reading older messages, and re-fetches history after a reconnect using Socket.IO's built-in reconnection instead of a manual retry loop.
+
+### Limitations
+
+- Broadcasts and rooms are in-process; running multiple Node instances needs a Socket.IO adapter such as Redis.
+- All conversations are public to signed-in users; there are no private or per-user rooms.
+- History is still returned in full (no cursor pagination) and posting is not idempotent.
+- Logout disconnects the matching socket immediately; expired sessions are swept every 10 seconds rather than pushed at the exact expiry instant.
+- Login throttling is per process. Use HTTPS/WSS in production so the Secure session cookie is sent.

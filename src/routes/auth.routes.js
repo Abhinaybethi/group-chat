@@ -95,7 +95,9 @@ function createAuthRouter(store) {
     return res.status(200).json({ ok: true, authenticated: true, user: session.user });
   });
   router.post('/api/auth/logout', (req, res) => {
-    endSession(req, res, store);
+    const tokenHash = endSession(req, res, store);
+    // Drop any live socket that was authenticated with this revoked session.
+    if (tokenHash) req.app.locals.disconnectSession?.(tokenHash);
     return res.status(200).json({ ok: true, code: 'LOGGED_OUT' });
   });
   return router;
