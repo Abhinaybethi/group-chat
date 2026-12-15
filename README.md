@@ -206,3 +206,65 @@ A guard returns the existing handle if `attachLive()` is called twice for the sa
 - Rooms remain public to signed-in users; there are no private or per-user rooms.
 - The 10-second sweep means an idle expired socket can survive until the next sweep or event.
 - No per-connection rate limiting or connection-count cap is implemented.
+
+## Phase 12: personal messages (email discovery + dynamic rooms)
+
+Phase 12 completes client-side personal messaging on top of the existing authenticated Socket.IO backend.
+
+### What was added
+
+- Email-based user lookup (GET /api/chat/users?email=) with exact normalized-email matching, authenticated access, per-user rate limiting, and minimal public profile response (id, ullName, email). Self-lookup is rejected.
+- Canonical direct conversations (POST /api/chat/conversations/direct) created/found by unordered user pair. Duplicate/concurrent requests resolve to the same conversation.
+- Conversation/message authorization for direct chats: only members can read history, join rooms, leave rooms, or send messages.
+- Dynamic Socket.IO room management: join_room / leave_room acknowledgements, membership checks, and active-room switching without deleting DB history.
+- Socket message send path: 
+ew_message (ack) persists via the shared store message service, dedupes by clientMessageId, and broadcasts only after persistence.
+- Realtime delivery: server emits both message.created (existing) and 
+ew_message (compatibility). Frontend uses one ingestion path and dedupes by database message ID.
+- Personal notification delivery: direct messages also notify member user rooms (user:<id>) so inactive conversations can show unread updates; active timeline still verifies conversation ID.
+- Frontend: direct-message search/start UI, direct conversation list, unread badges, join-before-send gating, pending/failed send states, reconnection resync/rejoin, and preserved dark-teal layout.
+
+### Event contracts (Phase 12)
+
+Client -> server (ack):
+
+| Event | Payload | Ack |
+| --- | --- | --- |
+| join_room | { conversationId } | { ok: true, conversationId } or { ok:false, code } |
+| leave_room | { conversationId } | { ok: true, conversationId } or { ok:false, code } |
+| 
+ew_message | { conversationId, message, clientMessageId } | { ok: true, conversationId, message } or { ok:false, code } |
+
+Server -> client:
+
+| Event | Payload |
+| --- | --- |
+| 
+ew_message | { type:'message.created', conversationId, message } |
+| message.created | same payload (backward compatible) |
+
+### Security rules
+
+- Identity is derived only from the authenticated server-side session (cove_session cookie + SQLite session lookup).
+- Client-supplied sender IDs are ignored.
+- Room join/leave/send/history require session + conversation membership (public rooms remain accessible to authenticated users).
+- Direct conversation IDs are server-issued; clients cannot invent trusted room IDs.
+- Messages are validated (trimmed, non-empty, max 2000 chars), persisted with parameterized SQL, and rendered as text in the DOM (no HTML injection).
+- Socket broadcasts never use global io.emit() for private messages.
+
+### Verification (actual)
+
+- 
+pm test -- --runInBand: **51 passed, 7 suites** (includes 5 focused Phase 12 integration scenarios + existing regression suites).
+- Focused Phase 12 scenarios covered: email lookup/canonical direct-conversation dedupe, join/leave membership authorization, private delivery with third-user non-leakage + clientMessageId DB dedupe, room switching/inactive notification/no stale leakage, reconnect + missed-message persistence.
+- Three-browser acceptance (3 isolated headless Chrome profiles, separate authenticated accounts): A->B delivered, A->C delivered to C while B received nothing, repeated A<->B/A<->C switching preserved isolation, no duplicate rendering observed, browser console errors: 0.
+- Server log during acceptance: no unhandled error markers.
+
+### Limitations
+
+- User discovery is exact-email only (no directory listing); rate limiting reduces enumeration but does not eliminate it.
+- Read receipts/typing indicators/presence are not implemented.
+- Reconnect recovery reloads history via REST; there is no cursor/sequence-based delta sync.
+- Socket and REST both use the same store persistence path; client-generated clientMessageId dedupe is best-effort per sender/conversation.
+- Single-process in-memory rate limiting and Socket.IO rooms (no Redis adapter/horizontal scaling).
+

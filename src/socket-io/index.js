@@ -20,10 +20,10 @@ function attachLive(server, app) {
   const store = app.locals.store;
   const io = new Server(server, { serveClient: true, allowRequest });
 
-  io.use(authenticate(store));
-  io.on('connection', (socket) => registerChatHandlers(socket, store));
-
   const broadcast = createBroadcast(io, store);
+
+  io.use(authenticate(store));
+  io.on('connection', (socket) => registerChatHandlers(socket, store, broadcast));
   const stopSessionSweep = startSessionSweep(io, store);
   const disconnect = (tokenHash) => disconnectSession(io, tokenHash);
 

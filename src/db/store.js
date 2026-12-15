@@ -22,14 +22,23 @@ function createStore(filename = path.join(process.cwd(), 'data', 'cove.sqlite'))
     'CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);',
     'CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);'
   ].join(' '));
-  db.exec("CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, name TEXT NOT NULL); CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), conversation_id TEXT NOT NULL REFERENCES conversations(id), message TEXT NOT NULL CHECK(length(message) BETWEEN 1 AND 2000), created_at TEXT NOT NULL); CREATE INDEX IF NOT EXISTS idx_messages_chat ON messages(conversation_id, created_at, id); INSERT OR IGNORE INTO conversations VALUES ('team','Project Team'),('design','Design Studio'),('friends','Weekend Crew');");
-  const rooms = db.prepare('SELECT id,name FROM conversations ORDER BY name');
-  const room = db.prepare('SELECT id FROM conversations WHERE id=?');
-  const insertMessage = db.prepare('INSERT INTO messages VALUES (?,?,?,?,?)');
-  const history = db.prepare('SELECT m.id,m.user_id,m.message,m.created_at,u.full_name FROM messages m JOIN users u ON u.id=m.user_id WHERE m.conversation_id=? ORDER BY m.created_at ASC,m.id ASC');
+  db.exec("CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, name TEXT NOT NULL); CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), conversation_id TEXT NOT NULL REFERENCES conversations(id), message TEXT NOT NULL CHECK(length(message) BETWEEN 1 AND 2000), created_at TEXT NOT NULL); CREATE INDEX IF NOT EXISTS idx_messages_chat ON messages(conversation_id, created_at, id);");
+  // Phase 12 migrations (safe to re-run).
+  try { db.exec("ALTER TABLE conversations ADD COLUMN type TEXT NOT NULL DEFAULT 'public'"); } catch (e) { if (!String(e.message).includes('duplicate column name')) throw e; }
+  try { db.exec("ALTER TABLE conversations ADD COLUMN direct_key TEXT"); } catch (e) { if (!String(e.message).includes('duplicate column name')) throw e; }
+  try { db.exec("ALTER TABLE messages ADD COLUMN client_message_id TEXT"); } catch (e) { if (!String(e.message).includes('duplicate column name')) throw e; }
+  db.exec("INSERT OR IGNORE INTO conversations (id,name,type) VALUES ('team','Project Team','public'),('design','Design Studio','public'),('friends','Weekend Crew','public');");
+  db.exec("CREATE TABLE IF NOT EXISTS conversation_members (conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, joined_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(conversation_id, user_id)); CREATE INDEX IF NOT EXISTS idx_members_user ON conversation_members(user_id); CREATE UNIQUE INDEX IF NOT EXISTS idx_conversations_direct_key ON conversations(direct_key) WHERE direct_key IS NOT NULL; CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_client_id ON messages(conversation_id, user_id, client_message_id) WHERE client_message_id IS NOT NULL;");
+
+  const publicRooms = db.prepare("SELECT id,name,type FROM conversations WHERE type='public' ORDER BY name");
+  const room = db.prepare('SELECT id,name,type,direct_key FROM conversations WHERE id=?');
+  const insertMessage = db.prepare('INSERT INTO messages (id,user_id,conversation_id,message,created_at,client_message_id) VALUES (?,?,?,?,?,?)');
+  const history = db.prepare('SELECT m.id,m.user_id,m.message,m.created_at,m.client_message_id,u.full_name FROM messages m JOIN users u ON u.id=m.user_id WHERE m.conversation_id=? ORDER BY m.created_at ASC,m.id ASC');
+  const findMessageByClientId = db.prepare('SELECT m.id,m.user_id,m.message,m.created_at,m.client_message_id,u.full_name FROM messages m JOIN users u ON u.id=m.user_id WHERE m.conversation_id=? AND m.user_id=? AND m.client_message_id=?');
   const insertUser = db.prepare('INSERT INTO users(id, full_name, email, phone, country, password_hash) VALUES (?, ?, ?, ?, ?, ?)');
   const byEmail = db.prepare('SELECT * FROM users WHERE email = ?');
   const byPhone = db.prepare('SELECT * FROM users WHERE phone = ?');
+  const byId = db.prepare('SELECT id, full_name, email, phone, country FROM users WHERE id = ?');
   const newSession = db.prepare('INSERT INTO sessions(token_hash, user_id, expires_at) VALUES (?, ?, ?)');
   const findSession = db.prepare(
     'SELECT users.id, users.full_name, users.email, users.phone, users.country ' +
@@ -38,6 +47,35 @@ function createStore(filename = path.join(process.cwd(), 'data', 'cove.sqlite'))
   );
   const deleteSession = db.prepare('DELETE FROM sessions WHERE token_hash = ?');
   const cleanSessions = db.prepare('DELETE FROM sessions WHERE expires_at <= ?');
+  const insertConversation = db.prepare('INSERT INTO conversations (id,name,type,direct_key) VALUES (?,?,?,?)');
+  const insertMember = db.prepare('INSERT OR IGNORE INTO conversation_members (conversation_id,user_id) VALUES (?,?)');
+  const findMembership = db.prepare('SELECT 1 AS ok FROM conversation_members WHERE conversation_id=? AND user_id=?');
+  const findDirectByKey = db.prepare("SELECT id,name,type,direct_key FROM conversations WHERE type='direct' AND direct_key=?");
+  const listDirectForUser = db.prepare(
+    "SELECT c.id,c.name,c.type,c.direct_key, " +
+    "u.id AS other_id, u.full_name AS other_name, u.email AS other_email " +
+    "FROM conversations c " +
+    "JOIN conversation_members me ON me.conversation_id=c.id AND me.user_id=? " +
+    "JOIN conversation_members other ON other.conversation_id=c.id AND other.user_id<>? " +
+    "JOIN users u ON u.id=other.user_id " +
+    "WHERE c.type='direct' ORDER BY c.id"
+  );
+  const listMemberIds = db.prepare('SELECT user_id FROM conversation_members WHERE conversation_id=?');
+
+  function mapMessage(m) {
+    return { id: m.id, userId: m.user_id, text: m.message, at: m.created_at, sender: m.full_name, clientMessageId: m.client_message_id || null };
+  }
+  function directKey(userA, userB) {
+    return [userA, userB].sort().join(':');
+  }
+  function canAccessConversation(id, userId) {
+    const c = room.get(id);
+    if (!c) return false;
+    if (c.type === 'public') return true;
+    if (!userId) return false;
+    return !!findMembership.get(id, userId);
+  }
+
   return {
     createUser({ fullName, email, phone, country, passwordHash }) {
       const id = crypto.randomUUID();
@@ -46,6 +84,10 @@ function createStore(filename = path.join(process.cwd(), 'data', 'cove.sqlite'))
     },
     findUser(type, identifier) {
       return (type === 'email' ? byEmail : byPhone).get(identifier) || null;
+    },
+    findUserById(id) {
+      const user = byId.get(id);
+      return user ? { id: user.id, fullName: user.full_name, email: user.email, phone: user.phone, country: user.country } : null;
     },
     saveSession(tokenHash, userId, expiresAt) { newSession.run(tokenHash, userId, expiresAt); },
     getSession(tokenHash) {
@@ -57,13 +99,84 @@ function createStore(filename = path.join(process.cwd(), 'data', 'cove.sqlite'))
     },
     revokeSession(tokenHash) { deleteSession.run(tokenHash); },
     cleanExpiredSessions() { cleanSessions.run(Date.now()); },
-    listConversations() { return rooms.all(); },
+    listConversations(userId) {
+      const publics = publicRooms.all().map((c) => ({ id: c.id, name: c.name, type: c.type || 'public' }));
+      if (!userId) return publics;
+      const directs = listDirectForUser.all(userId, userId).map((c) => ({
+        id: c.id,
+        name: c.other_name,
+        type: 'direct',
+        directKey: c.direct_key,
+        participant: { id: c.other_id, fullName: c.other_name, email: c.other_email }
+      }));
+      return publics.concat(directs);
+    },
     hasConversation(id) { return !!room.get(id); },
-    listMessages(id) { return history.all(id).map(m=>({id:m.id,userId:m.user_id,text:m.message,at:m.created_at,sender:m.full_name})); },
-    createMessage(conversationId,user,text) {
-      const id=crypto.randomUUID(), at=new Date().toISOString();
-      insertMessage.run(id,user.id,conversationId,text,at);
-      return {id,userId:user.id,text,at,sender:user.fullName};
+    getConversation(id) {
+      const c = room.get(id);
+      return c ? { id: c.id, name: c.name, type: c.type || 'public', directKey: c.direct_key || null } : null;
+    },
+    canAccessConversation,
+    isConversationMember(conversationId, userId) {
+      return canAccessConversation(conversationId, userId);
+    },
+    listConversationMemberIds(conversationId) {
+      return listMemberIds.all(conversationId).map((row) => row.user_id);
+    },
+    createOrGetDirectConversation(userId, otherUserId) {
+      if (!userId || !otherUserId || userId === otherUserId) return null;
+      const other = byId.get(otherUserId);
+      if (!other) return null;
+      const key = directKey(userId, otherUserId);
+      const existing = findDirectByKey.get(key);
+      if (existing) {
+        insertMember.run(existing.id, userId);
+        insertMember.run(existing.id, otherUserId);
+        return { id: existing.id, name: other.full_name, type: 'direct', directKey: key, participant: { id: other.id, fullName: other.full_name, email: other.email } };
+      }
+      const id = crypto.randomUUID();
+      const tx = db.prepare('BEGIN IMMEDIATE');
+      const commit = db.prepare('COMMIT');
+      const rollback = db.prepare('ROLLBACK');
+      try {
+        tx.run();
+        const again = findDirectByKey.get(key);
+        if (again) {
+          rollback.run();
+          insertMember.run(again.id, userId);
+          insertMember.run(again.id, otherUserId);
+          return { id: again.id, name: other.full_name, type: 'direct', directKey: key, participant: { id: other.id, fullName: other.full_name, email: other.email } };
+        }
+        insertConversation.run(id, 'Direct message', 'direct', key);
+        insertMember.run(id, userId);
+        insertMember.run(id, otherUserId);
+        commit.run();
+        return { id, name: other.full_name, type: 'direct', directKey: key, participant: { id: other.id, fullName: other.full_name, email: other.email } };
+      } catch (error) {
+        try { rollback.run(); } catch {}
+        const raced = findDirectByKey.get(key);
+        if (raced) return { id: raced.id, name: other.full_name, type: 'direct', directKey: key, participant: { id: other.id, fullName: other.full_name, email: other.email } };
+        throw error;
+      }
+    },
+    listMessages(id) { return history.all(id).map(mapMessage); },
+    createMessage(conversationId, user, text, clientMessageId) {
+      const normalizedClientId = typeof clientMessageId === 'string' && clientMessageId.trim() ? clientMessageId.trim().slice(0, 100) : null;
+      if (normalizedClientId) {
+        const existing = findMessageByClientId.get(conversationId, user.id, normalizedClientId);
+        if (existing) return mapMessage(existing);
+      }
+      const id = crypto.randomUUID(), at = new Date().toISOString();
+      try {
+        insertMessage.run(id, user.id, conversationId, text, at, normalizedClientId);
+      } catch (error) {
+        if (normalizedClientId && String(error.code || '').includes('SQLITE_CONSTRAINT')) {
+          const existing = findMessageByClientId.get(conversationId, user.id, normalizedClientId);
+          if (existing) return mapMessage(existing);
+        }
+        throw error;
+      }
+      return { id, userId: user.id, text, at, sender: user.fullName, clientMessageId: normalizedClientId };
     },
     close() { db.close(); }
   };

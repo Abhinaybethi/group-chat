@@ -48,4 +48,8 @@ function roomName(conversationId) {
   return 'conversation:' + conversationId;
 }
 
-module.exports = { allowRequest, authenticate, requireSession, roomName };
+function userRoomName(userId) {
+  return 'user:' + userId;
+}
+
+module.exports = { allowRequest, authenticate, requireSession, roomName, userRoomName };
