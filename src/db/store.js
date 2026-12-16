@@ -22,19 +22,27 @@ function createStore(filename = path.join(process.cwd(), 'data', 'cove.sqlite'))
     'CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);',
     'CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);'
   ].join(' '));
-  db.exec("CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, name TEXT NOT NULL); CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), conversation_id TEXT NOT NULL REFERENCES conversations(id), message TEXT NOT NULL CHECK(length(message) BETWEEN 1 AND 2000), created_at TEXT NOT NULL); CREATE INDEX IF NOT EXISTS idx_messages_chat ON messages(conversation_id, created_at, id);");
+  db.exec([
+    'CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, name TEXT NOT NULL);',
+    'CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), conversation_id TEXT NOT NULL REFERENCES conversations(id), message TEXT NOT NULL CHECK(length(message) BETWEEN 1 AND 2000), created_at TEXT NOT NULL, s3_object_key TEXT, original_filename TEXT, mime_type TEXT, file_size INTEGER, message_type TEXT DEFAULT \'text\')'
+  ].join(' '));
   // Phase 12 migrations (safe to re-run).
   try { db.exec("ALTER TABLE conversations ADD COLUMN type TEXT NOT NULL DEFAULT 'public'"); } catch (e) { if (!String(e.message).includes('duplicate column name')) throw e; }
   try { db.exec("ALTER TABLE conversations ADD COLUMN direct_key TEXT"); } catch (e) { if (!String(e.message).includes('duplicate column name')) throw e; }
   try { db.exec("ALTER TABLE messages ADD COLUMN client_message_id TEXT"); } catch (e) { if (!String(e.message).includes('duplicate column name')) throw e; }
+  try { db.exec("ALTER TABLE messages ADD COLUMN s3_object_key TEXT"); } catch (e) { if (!String(e.message).includes('duplicate column name')) throw e; }
+  try { db.exec("ALTER TABLE messages ADD COLUMN original_filename TEXT"); } catch (e) { if (!String(e.message).includes('duplicate column name')) throw e; }
+  try { db.exec("ALTER TABLE messages ADD COLUMN mime_type TEXT"); } catch (e) { if (!String(e.message).includes('duplicate column name')) throw e; }
+  try { db.exec("ALTER TABLE messages ADD COLUMN file_size INTEGER"); } catch (e) { if (!String(e.message).includes('duplicate column name')) throw e; }
+  try { db.exec("ALTER TABLE messages ADD COLUMN message_type TEXT DEFAULT 'text'"); } catch (e) { if (!String(e.message).includes('duplicate column name')) throw e; }
   db.exec("INSERT OR IGNORE INTO conversations (id,name,type) VALUES ('team','Project Team','public'),('design','Design Studio','public'),('friends','Weekend Crew','public');");
   db.exec("CREATE TABLE IF NOT EXISTS conversation_members (conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, joined_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(conversation_id, user_id)); CREATE INDEX IF NOT EXISTS idx_members_user ON conversation_members(user_id); CREATE UNIQUE INDEX IF NOT EXISTS idx_conversations_direct_key ON conversations(direct_key) WHERE direct_key IS NOT NULL; CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_client_id ON messages(conversation_id, user_id, client_message_id) WHERE client_message_id IS NOT NULL;");
 
   const publicRooms = db.prepare("SELECT id,name,type FROM conversations WHERE type='public' ORDER BY name");
   const room = db.prepare('SELECT id,name,type,direct_key FROM conversations WHERE id=?');
-  const insertMessage = db.prepare('INSERT INTO messages (id,user_id,conversation_id,message,created_at,client_message_id) VALUES (?,?,?,?,?,?)');
-  const history = db.prepare('SELECT m.id,m.user_id,m.message,m.created_at,m.client_message_id,u.full_name FROM messages m JOIN users u ON u.id=m.user_id WHERE m.conversation_id=? ORDER BY m.created_at ASC,m.id ASC');
-  const findMessageByClientId = db.prepare('SELECT m.id,m.user_id,m.message,m.created_at,m.client_message_id,u.full_name FROM messages m JOIN users u ON u.id=m.user_id WHERE m.conversation_id=? AND m.user_id=? AND m.client_message_id=?');
+  const insertMessage = db.prepare('INSERT INTO messages (id,user_id,conversation_id,message,created_at,s3_object_key,original_filename,mime_type,file_size,client_message_id,message_type) VALUES (?,?,?,?,?,?,?,?,?,?,?)');
+  const history = db.prepare('SELECT m.id,m.user_id,m.message,m.created_at,m.client_message_id,m.s3_object_key,m.original_filename,m.mime_type,m.file_size,m.message_type,u.full_name FROM messages m JOIN users u ON u.id=m.user_id WHERE m.conversation_id=? ORDER BY m.created_at ASC,m.id ASC');
+  const findMessageByClientId = db.prepare('SELECT m.id,m.user_id,m.message,m.created_at,m.client_message_id,m.s3_object_key,m.original_filename,m.mime_type,m.file_size,m.message_type,u.full_name FROM messages m JOIN users u ON u.id=m.user_id WHERE m.conversation_id=? AND m.user_id=? AND m.client_message_id=?');
   const insertUser = db.prepare('INSERT INTO users(id, full_name, email, phone, country, password_hash) VALUES (?, ?, ?, ?, ?, ?)');
   const byEmail = db.prepare('SELECT * FROM users WHERE email = ?');
   const byPhone = db.prepare('SELECT * FROM users WHERE phone = ?');
@@ -63,7 +71,7 @@ function createStore(filename = path.join(process.cwd(), 'data', 'cove.sqlite'))
   const listMemberIds = db.prepare('SELECT user_id FROM conversation_members WHERE conversation_id=?');
 
   function mapMessage(m) {
-    return { id: m.id, userId: m.user_id, text: m.message, at: m.created_at, sender: m.full_name, clientMessageId: m.client_message_id || null };
+    return { id: m.id, userId: m.user_id, text: m.message, at: m.created_at, sender: m.full_name, clientMessageId: m.client_message_id || null, messageType: m.message_type || 'text' };
   }
   function directKey(userA, userB) {
     return [userA, userB].sort().join(':');
@@ -160,15 +168,16 @@ function createStore(filename = path.join(process.cwd(), 'data', 'cove.sqlite'))
       }
     },
     listMessages(id) { return history.all(id).map(mapMessage); },
-    createMessage(conversationId, user, text, clientMessageId) {
+    createMessage(conversationId, user, text, clientMessageId, options = {}) {
       const normalizedClientId = typeof clientMessageId === 'string' && clientMessageId.trim() ? clientMessageId.trim().slice(0, 100) : null;
+      const messageType = options.messageType || 'text';
       if (normalizedClientId) {
         const existing = findMessageByClientId.get(conversationId, user.id, normalizedClientId);
         if (existing) return mapMessage(existing);
       }
       const id = crypto.randomUUID(), at = new Date().toISOString();
       try {
-        insertMessage.run(id, user.id, conversationId, text, at, normalizedClientId);
+        insertMessage.run(id, user.id, conversationId, text, at, normalizedClientId, null, null, null, normalizedClientId, messageType);
       } catch (error) {
         if (normalizedClientId && String(error.code || '').includes('SQLITE_CONSTRAINT')) {
           const existing = findMessageByClientId.get(conversationId, user.id, normalizedClientId);
@@ -176,7 +185,7 @@ function createStore(filename = path.join(process.cwd(), 'data', 'cove.sqlite'))
         }
         throw error;
       }
-      return { id, userId: user.id, text, at, sender: user.fullName, clientMessageId: normalizedClientId };
+      return { id, userId: user.id, text, at, sender: user.fullName, clientMessageId: normalizedClientId, messageType };
     },
     close() { db.close(); }
   };
