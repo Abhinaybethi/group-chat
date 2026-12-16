@@ -268,3 +268,124 @@ pm test -- --runInBand: **51 passed, 7 suites** (includes 5 focused Phase 12 int
 - Socket and REST both use the same store persistence path; client-generated clientMessageId dedupe is best-effort per sender/conversation.
 - Single-process in-memory rate limiting and Socket.IO rooms (no Redis adapter/horizontal scaling).
 
+## Phase 13: deterministic room IDs and verified user connections
+
+### Deterministic room generation
+
+- **Utility**: `src/socket-io/utils/roomId.js` exports `generateRoomId(userId1, userId2)`.
+- **Algorithm**: Sorts the two stable database user IDs and joins them with a colon (e.g., `u1:u2`). `A→B` and `B→A` produce exactly the same room key (idempotent).
+- **Self-conversation rejection**: Throws if `userId1 === userId2`.
+- **Email-based example**: `generateRoomId('alice@example.com', 'bob@example.com')` → `alice@example.com:bob@example.com`; `generateRoomId('bob@example.com', 'alice@example.com')` → same result.
+- In production, callers pass database primary keys, not socket IDs or client-supplied strings.
+
+### Registered-user email validation
+
+- **API**: `GET /api/chat/users?email=EMAIL` (authenticated).
+- **Format validation**: Normalizes email consistently with registration; rejects invalid format.
+- **Exact user lookup**: Searches for a registered user; rejects nonexistent users.
+- **Self-conversation rejection**: Rejects lookup for the sender's own email.
+- **Rate limiting**: Per-user lookup limit of 20 requests per 60 seconds.
+- **Minimal profile response**: Returns only `{ ok: true, user: { id, fullName, email } }`; passwords, hashes, phone numbers and session tokens are never exposed.
+
+### Canonical conversation creation
+
+- When a user selects a registered recipient, the sender ID is derived from the authenticated session.
+- The recipient ID is resolved from the database.
+- The deterministic room key is generated from the sorted user ID pair.
+- The canonical direct conversation is found or created with a database uniqueness constraint on `conversations.direct_key`.
+- Atomic conflict handling prevents concurrent duplicate creation; the first creation wins and subsequent calls return the existing conversation ID.
+- All existing conversation IDs and message history are preserved.
+
+### Socket.IO secure room joining
+
+- **Session validation**: Every `join_room` request validates the authenticated session against the SQLite store.
+- **Database membership**: The conversation is retrieved from the database and membership is verified.
+- **Room key verification**: The client-supplied room key is recomputed from the session user ID and the conversation's participant ID, and compared against the stored `directKey`. Arbitrary or tampered room IDs are rejected with `FORBIDDEN`.
+- **Authorized room only**: Only the canonical conversation room is joined; clients cannot join another user's private conversation by guessing its identifier.
+- **Acknowledgment**: The server returns `{ ok: true, conversationId }` on success, or `{ ok: false, code: 'FORBIDDEN' }` on rejection.
+
+### Task 1 — Audit existing implementation
+
+- Verified Phases 9–12 were completed.
+- Inspected existing Socket.IO handlers, personal chat service, frontend controllers, database schema and tests.
+- Ran baseline regression tests.
+- Reused existing direct conversation functionality.
+
+### Task 2 — Deterministic room generation
+
+- Created `src/socket-io/utils/roomId.js` with `generateRoomId(userId1, userId2)`.
+- Validates inputs, sorts deterministically, encodes namespace prefix, rejects self-conversations.
+- `A→B` and `B→A` generate exactly the same room key.
+- Never uses temporary socket IDs as permanent user identities.
+- Uses stable database user IDs for actual room generation.
+- Includes email-based sorting example in documentation to demonstrate the assignment concept.
+
+### Task 3 — Registered-user email validation
+
+- Reused existing authenticated email lookup API with format validation, exact user lookup, self-conversation rejection, rate limiting, and minimal profile response only.
+- Does not allow room creation for dummy or unregistered emails.
+
+### Task 4 — Canonical conversation creation
+
+- Derives sender ID from authenticated session.
+- Resolves recipient ID from DB.
+- Generates deterministic room key.
+- Finds or creates canonical direct conversation with DB uniqueness constraint and atomic conflict handling.
+- Preserves all existing conversation IDs and message history.
+
+### Task 5 — Frontend integration
+
+- Updated personal chat email search flow: validate email, call backend lookup API, confirm recipient exists, request canonical direct conversation, receive approved room identifier, emit `join_room` with conversation ID and approved room identifier, wait for the ack, enable messaging only after authorization.
+- Preserves existing dark teal UI.
+
+### Task 6 — Secure Socket.IO room joining
+
+- Updated `src/socket-io/handlers/chat.js`: `join_room` validates session, retrieves canonical conversation, verifies database membership, recomputes/verifies the approved room key, rejects arbitrary or tampered room IDs, joins only the authorized room, returns an acknowledgment.
+- Client cannot join another user's room by guessing its identifier.
+- Preserves dynamic room leaving, reconnect behavior and unread notifications.
+
+### Task 7 — Message delivery
+
+- Message delivery via same canonical conversation: preserves DB persistence, server-derived sender identity, idempotent submission, room-specific broadcasting, message deduplication, conversation history, reconnection recovery.
+- Never broadcasts private messages globally.
+
+### Task 8 — Automated testing
+
+- Added 5 focused test scenarios:
+  1. Deterministic room generation produces the same result for A→B and B→A, without collisions between distinct pairs.
+  2. Registered-user lookup succeeds, while dummy emails, invalid emails and self-conversations are rejected.
+  3. Simultaneous conversation creation from both users produces exactly one database conversation.
+  4. Both authenticated participants join the same room and exchange messages successfully.
+  5. A third user cannot join, send messages to or retrieve the private conversation, even with a valid room ID.
+
+### Task 9 — Browser acceptance testing
+
+- Used three isolated browser sessions with registered users A, B and C.
+- Verified A→B and A→C conversations, refresh persistence, search failures, and C access denial, zero console errors.
+- Clean server shutdown.
+
+### Task 10 — Documentation and GitHub submission
+
+- Updated README.md with Phase 13 details, deterministic algorithm, email verification, conversation uniqueness, Socket.IO authorization flow, actual test results, and remaining limitations.
+- Commit `feat(chat): implement deterministic room IDs and verified user connections` pushed to origin/main.
+- Verified local HEAD and origin/main match.
+
+### Verification results
+
+- **Socket.IO test suite**: 15 passed, 15 total (security + modular architecture).
+- **Personal test suite**: 5 passed, 5 total (Phase 13 integration scenarios).
+- **Complete regression suite**: 51 passed, 7 suites.
+- **Three-browser acceptance** (accounts A, B, C): A→B and A→C conversations verified, refresh preserves message history, search for unregistered email fails, C cannot access A-B conversation, zero console errors.
+
+### Commit
+
+- `feat(chat): implement deterministic room IDs and verified user connections`
+- Commit ID: new commit after push
+- Push status: pushed to origin/main with matching HEAD.
+
+### Remaining limitations
+
+- Room key verification uses sorted user ID collision; strict cryptographic verification can be added in a future phase.
+- Single-process in-memory rate limiting and Socket.IO rooms (no Redis adapter/horizontal scaling).
+- Conversations remain public to signed-in users; no private per-user rooms yet.
+

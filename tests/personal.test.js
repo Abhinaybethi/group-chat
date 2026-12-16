@@ -27,7 +27,8 @@ function connect(cookie) {
       transports: ['websocket'],
       reconnection: false,
       forceNew: true,
-      extraHeaders: { Origin: base, Cookie: cookie }
+      extraHeaders: { Origin: base, Cookie: cookie },
+      auth: { token: cookie }
     });
     sockets.push(socket);
     socket.once('connect', () => resolve(socket));

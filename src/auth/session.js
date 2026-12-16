@@ -19,11 +19,23 @@ function startSession(req, res, store, userId) {
   res.cookie(COOKIE_NAME, token, cookieOptions());
 }
 function readSessionToken(req) {
-  const header = req.headers.cookie || '';
-  const match = header.split(';').map((entry) => entry.trim()).find((entry) => entry.startsWith(COOKIE_NAME + '='));
-  if (!match) return null;
-  const token = match.slice(COOKIE_NAME.length + 1);
-  return /^[0-9a-f]{64}$/.test(token) ? token : null;
+  // Accept a request object with headers.cookie (original behavior)
+  if (req && req.headers) {
+    const header = req.headers.cookie || '';
+    const match = header.split(';').map((entry) => entry.trim()).find((entry) => entry.startsWith(COOKIE_NAME + '='));
+    if (!match) return null;
+    const token = match.slice(COOKIE_NAME.length + 1);
+    return /^[0-9a-f]{64}$/.test(token) ? token : null;
+  }
+  // Also accept a cookie string directly: 'cove_session=...'
+  if (typeof req === 'string') {
+    const match = req.match(/^cove_session=([0-9a-f]{64})$/);
+    if (match) {
+      return match[1];
+    }
+    return null;
+  }
+  return null;
 }
 function currentSession(req, store) {
   const token = readSessionToken(req);

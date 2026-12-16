@@ -1,5 +1,6 @@
 'use strict';
 const { currentSession } = require('../auth/session');
+const { generateRoomId } = require('./utils/roomId');
 
 /**
  * Engine.IO handshake gate. Browsers always send Origin on a WebSocket
@@ -51,5 +52,16 @@ function roomName(conversationId) {
 function userRoomName(userId) {
   return 'user:' + userId;
 }
+
+/**
+ * Generate a canonical deterministic room key for a direct (one-to-one)
+ * conversation. Uses stable database user IDs; rejects self-conversations.
+ * A-to-B and B-to-A produce identical keys.
+ *
+ * This is a re-export of the utility from `src/socket-io/utils/roomId`.
+ * It is provided here for convenience so that handlers can require it from
+ * the middleware module without an extra import.
+ */
+module.exports.generateRoomId = generateRoomId;
 
 module.exports = { allowRequest, authenticate, requireSession, roomName, userRoomName };
