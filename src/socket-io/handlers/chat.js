@@ -32,6 +32,79 @@ function registerChatHandlers(socket, store, broadcast, middleware) {
     conversations: conversations.map((conversation) => conversation.id)
   });
 
+  function handleGroupJoin(payload, ack) {
+    const reply = ackOf(ack);
+    const session = requireSession(socket, store);
+    if (!session) {
+      reply({ ok: false, code: 'UNAUTHENTICATED' });
+      return socket.disconnect(true);
+    }
+    const groupId = payload && typeof payload.groupId === 'string' ? payload.groupId : '';
+    if (!groupId || !store.hasConversation(groupId)) {
+      return reply({ ok: false, code: 'CHAT_NOT_FOUND' });
+    }
+    const group = store.getGroup(groupId);
+    if (!group || group.type !== 'group') {
+      return reply({ ok: false, code: 'NOT_A_GROUP' });
+    }
+    if (!store.canAccessConversation(groupId, session.user.id)) {
+      return reply({ ok: false, code: 'FORBIDDEN' });
+    }
+    socket.join(roomName(groupId));
+    reply({ ok: true, groupId });
+  }
+
+  function handleGroupLeave(payload, ack) {
+    const reply = ackOf(ack);
+    const session = requireSession(socket, store);
+    if (!session) {
+      reply({ ok: false, code: 'UNAUTHENTICATED' });
+      return socket.disconnect(true);
+    }
+    const groupId = payload && typeof payload.groupId === 'string' ? payload.groupId : '';
+    if (!groupId || !store.hasConversation(groupId)) {
+      return reply({ ok: false, code: 'CHAT_NOT_FOUND' });
+    }
+    if (!store.canAccessConversation(groupId, session.user.id)) {
+      return reply({ ok: false, code: 'FORBIDDEN' });
+    }
+    // Leaving the active room only stops realtime delivery to this socket.
+    socket.leave(roomName(groupId));
+    reply({ ok: true, groupId });
+  }
+
+  function handleGroupNewMessage(payload, ack) {
+    const reply = ackOf(ack);
+    const session = requireSession(socket, store);
+    if (!session) {
+      reply({ ok: false, code: 'UNAUTHENTICATED' });
+      return socket.disconnect(true);
+    }
+    const groupId = payload && typeof payload.groupId === 'string' ? payload.groupId : '';
+    if (!groupId || !store.hasConversation(groupId)) {
+      return reply({ ok: false, code: 'CHAT_NOT_FOUND' });
+    }
+    const group = store.getGroup(groupId);
+    if (!group || group.type !== 'group') {
+      return reply({ ok: false, code: 'NOT_A_GROUP' });
+    }
+    if (!store.canAccessConversation(groupId, session.user.id)) {
+      return reply({ ok: false, code: 'FORBIDDEN' });
+    }
+    const text = normalizeMessage(payload && payload.message);
+    if (!text || text.length > 2000) {
+      return reply({ ok: false, code: 'INVALID_MESSAGE' });
+    }
+    const clientMessageId = payload && typeof payload.clientMessageId === 'string' ? payload.clientMessageId : undefined;
+    try {
+      const message = store.createMessage(groupId, session.user, text, clientMessageId);
+      if (typeof broadcast === 'function') broadcast(groupId, message);
+      return reply({ ok: true, message, groupId });
+    } catch (error) {
+      return reply({ ok: false, code: 'MESSAGE_FAILED' });
+    }
+  }
+
   function handleJoin(payload, ack) {
     const reply = ackOf(ack);
     const session = requireSession(socket, store);
@@ -96,6 +169,45 @@ function registerChatHandlers(socket, store, broadcast, middleware) {
   socket.on('join_room', handleJoin);
   socket.on('leave_room', handleLeave);
 
+  // Group conversation events
+  socket.on('join_group', handleGroupJoin);
+  socket.on('leave_group', handleGroupLeave);
+  socket.on('new_message', (payload, ack) => {
+    const reply = ackOf(ack);
+    const session = requireSession(socket, store);
+    if (!session) {
+      reply({ ok: false, code: 'UNAUTHENTICATED' });
+      return socket.disconnect(true);
+    }
+    const conversationId = payload && typeof payload.conversationId === 'string' ? payload.conversationId : '';
+    const groupId = payload && typeof payload.groupId === 'string' ? payload.groupId : '';
+    
+    // Handle group messages
+    if (groupId && store.hasConversation(groupId) && store.getConversation(groupId).type === 'group') {
+      return handleGroupNewMessage(payload, ack);
+    }
+    
+    // Handle direct conversation messages
+    if (!conversationId || !store.hasConversation(conversationId)) {
+      return reply({ ok: false, code: 'CHAT_NOT_FOUND' });
+    }
+    if (!store.canAccessConversation(conversationId, session.user.id)) {
+      return reply({ ok: false, code: 'FORBIDDEN' });
+    }
+    const text = normalizeMessage(payload && payload.message);
+    if (!text || text.length > 2000) {
+      return reply({ ok: false, code: 'INVALID_MESSAGE' });
+    }
+    const clientMessageId = payload && typeof payload.clientMessageId === 'string' ? payload.clientMessageId : undefined;
+    try {
+      const message = store.createMessage(conversationId, session.user, text, clientMessageId);
+      if (typeof broadcast === 'function') broadcast(conversationId, message);
+      return reply({ ok: true, message, conversationId });
+    } catch (error) {
+      return reply({ ok: false, code: 'MESSAGE_FAILED' });
+    }
+  });
+
   socket.on('chat:ping', (payload, ack) => {
     const reply = ackOf(ack);
     const session = requireSession(socket, store);
@@ -110,35 +222,6 @@ function registerChatHandlers(socket, store, broadcast, middleware) {
       echo: payload && typeof payload.nonce === 'string' ? payload.nonce : null,
       at: new Date().toISOString()
     });
-  });
-
-  socket.on('new_message', (payload, ack) => {
-    const reply = ackOf(ack);
-    const session = requireSession(socket, store);
-    if (!session) {
-      reply({ ok: false, code: 'UNAUTHENTICATED' });
-      return socket.disconnect(true);
-    }
-    const conversationId = payload && typeof payload.conversationId === 'string' ? payload.conversationId : '';
-    if (!conversationId || !store.hasConversation(conversationId)) {
-      return reply({ ok: false, code: 'CHAT_NOT_FOUND' });
-    }
-    if (!store.canAccessConversation(conversationId, session.user.id)) {
-      return reply({ ok: false, code: 'FORBIDDEN' });
-    }
-    const text = normalizeMessage(payload && payload.message);
-    if (!text || text.length > 2000) {
-      return reply({ ok: false, code: 'INVALID_MESSAGE' });
-    }
-    const clientMessageId = payload && typeof payload.clientMessageId === 'string' ? payload.clientMessageId : undefined;
-
-    try {
-      const message = store.createMessage(conversationId, session.user, text, clientMessageId);
-      if (typeof broadcast === 'function') broadcast(conversationId, message);
-      return reply({ ok: true, message, conversationId });
-    } catch (error) {
-      return reply({ ok: false, code: 'MESSAGE_FAILED' });
-    }
   });
 }
 

@@ -33,6 +33,8 @@ function createChatRouter(store) {
 
   router.get('/conversations', (req, res) => res.json({ ok: true, conversations: store.listConversations(req.chatUser.id) }));
 
+  router.get('/groups', (req, res) => res.json({ ok: true, groups: store.listGroups(req.chatUser.id) }));
+
   router.get('/users', (req, res) => {
     if (!rateLimitLookup(req.chatUser.id)) return res.status(429).json({ ok: false, code: 'RATE_LIMITED' });
     const emailResult = validateEmail(req.query.email);
@@ -57,6 +59,18 @@ function createChatRouter(store) {
     return res.status(200).json({ ok: true, conversation });
   });
 
+  router.post('/conversations/group', (req, res) => {
+    if (!rateLimitLookup(req.chatUser.id)) return res.status(429).json({ ok: false, code: 'RATE_LIMITED' });
+    const groupName = typeof req.body?.groupName === 'string' ? req.body.groupName.trim() : '';
+    if (!groupName) return res.status(422).json({ ok: false, code: 'INVALID_GROUP_NAME' });
+    if (groupName === req.chatUser.fullName) return res.status(400).json({ ok: false, code: 'SELF_GROUP' });
+    // create group with creator as first member
+    const group = store.createGroupConversation(groupName, req.chatUser.id, []);
+    if (!group) return res.status(400).json({ ok: false, code: 'INVALID_CONVERSATION' });
+    // add creator as member (will be added by store function, but let's ensure)
+    return res.status(201).json({ ok: true, group });
+  });
+
   router.use('/conversations/:id/messages', (req, res, next) => {
     if (!store.canAccessConversation(req.params.id, req.chatUser.id)) {
       const exists = store.hasConversation(req.params.id);
@@ -73,6 +87,28 @@ function createChatRouter(store) {
     const message = store.createMessage(req.params.id, req.chatUser, text, req.body && req.body.clientMessageId);
     req.app.locals.broadcastMessage?.(req.params.id, message);
     return res.status(201).json({ ok: true, message });
+  });
+
+  router.get('/groups/:id', (req, res) => {
+    const group = store.getGroup(req.params.id);
+    if (!group) return res.status(404).json({ ok: false, code: 'CHAT_NOT_FOUND' });
+    if (!store.canAccessConversation(req.params.id, req.chatUser.id)) {
+      return res.status(403).json({ ok: false, code: 'FORBIDDEN' });
+    }
+    return res.json({ ok: true, group });
+  });
+
+  router.post('/groups/:id/members', (req, res) => {
+    const { add, remove } = req.body || {};
+    if (add && Array.isArray(add)) {
+      const result = store.addMembersToGroup(req.params.id, add, req.chatUser.id);
+      return res.json({ ok: result });
+    }
+    if (remove && Array.isArray(remove)) {
+      const result = store.removeMemberFromGroup(req.params.id, remove[0], req.chatUser.id);
+      return res.json({ ok: result });
+    }
+    return res.status(400).json({ ok: false, code: 'MISSING_PARAMS' });
   });
 
   return router;
