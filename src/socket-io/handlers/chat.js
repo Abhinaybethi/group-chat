@@ -223,6 +223,132 @@ function registerChatHandlers(socket, store, broadcast, middleware) {
       at: new Date().toISOString()
     });
   });
+
+  // Presence: update user online status
+  socket.on('presence:update', (payload, ack) => {
+    const reply = ackOf(ack);
+    const session = requireSession(socket, store);
+    if (!session) {
+      reply({ ok: false, code: 'UNAUTHENTICATED' });
+      return socket.disconnect(true);
+    }
+    const { status, conversationId } = payload || {};
+    if (status === 'online') {
+      socket.data.userId = session.user.id;
+      socket.data.status = 'online';
+      // Broadcast online status to conversation participants
+      if (conversationId) {
+        const conv = store.getConversation(conversationId);
+        if (conv && store.canAccessConversation(conversationId, session.user.id)) {
+          if (typeof broadcast === 'function') {
+            broadcast(conversationId, {
+              type: 'presence',
+              userId: session.user.id,
+              status: 'online',
+              timestamp: new Date().toISOString()
+            });
+          }
+        }
+      }
+    } else if (status === 'offline') {
+      socket.data.status = 'offline';
+      // Broadcast offline status to conversation participants
+      if (conversationId) {
+        const conv = store.getConversation(conversationId);
+        if (conv && store.canAccessConversation(conversationId, session.user.id)) {
+          if (typeof broadcast === 'function') {
+            broadcast(conversationId, {
+              type: 'presence',
+              userId: session.user.id,
+              status: 'offline',
+              timestamp: new Date().toISOString()
+            });
+          }
+        }
+      }
+    }
+    reply({ ok: true });
+  });
+
+  // Typing indicators
+  socket.on('typing:started', (payload, ack) => {
+    const reply = ackOf(ack);
+    const session = requireSession(socket, store);
+    if (!session) {
+      reply({ ok: false, code: 'UNAUTHENTICATED' });
+      return socket.disconnect(true);
+    }
+    const { conversationId } = payload || {};
+    if (conversationId) {
+      const conv = store.getConversation(conversationId);
+      if (conv && store.canAccessConversation(conversationId, session.user.id)) {
+        // Rate limit: prevent flooding
+        if (socket.typingLastTime) {
+          const now = Date.now();
+          if (now - socket.typingLastTime < 1000) {
+            return reply({ ok: true }); // Throttled
+          }
+        }
+        socket.typingLastTime = Date.now();
+        if (typeof broadcast === 'function') {
+          broadcast(conversationId, {
+            type: 'typing',
+            userId: session.user.id,
+            status: 'typing',
+            timestamp: new Date().toISOString()
+          });
+        }
+      }
+    }
+    reply({ ok: true });
+  });
+
+  socket.on('typing:stopped', (payload, ack) => {
+    const reply = ackOf(ack);
+    const session = requireSession(socket, store);
+    if (!session) {
+      reply({ ok: false, code: 'UNAUTHENTICATED' });
+      return socket.disconnect(true);
+    }
+    const { conversationId } = payload || {};
+    if (conversationId) {
+      const conv = store.getConversation(conversationId);
+      if (conv && store.canAccessConversation(conversationId, session.user.id)) {
+        if (typeof broadcast === 'function') {
+          broadcast(conversationId, {
+            type: 'typing',
+            userId: session.user.id,
+            status: 'stopped',
+            timestamp: new Date().toISOString()
+          });
+        }
+      }
+    }
+    reply({ ok: true });
+  });
+
+  // Message delivered receipt
+  socket.on("message:delivered", (data) => {
+    const { messageId, conversationId } = data || {};
+    if (!messageId || !conversationId) return;
+    const msg = store.listMessages(conversationId).find(m => m.id === messageId);
+    if (msg) {
+      msg.delivered = true;
+      msg.deliveredAt = new Date().toISOString();
+    }
+  });
+
+  // Message read receipt
+  socket.on("message:read", (data) => {
+    const { messageId, conversationId } = data || {};
+    if (!messageId || !conversationId) return;
+    const msg = store.listMessages(conversationId).find(m => m.id === messageId);
+    if (msg) {
+      msg.read = true;
+      msg.readAt = new Date().toISOString();
+    }
+  });
 }
 
 module.exports = { registerChatHandlers };
+

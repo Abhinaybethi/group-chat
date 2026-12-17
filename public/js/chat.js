@@ -109,6 +109,70 @@
     directList.replaceChildren();
     directMatches.forEach((c) => directList.append(conversationButton(c)));
     $('direct-empty').hidden = directMatches.length > 0;
+
+    const groupMatches = chats.filter((c) => c.type === 'group');
+    const groupList = $('groups');
+    groupList.replaceChildren();
+    if (groupMatches.length > 0) {
+      groupMatches.forEach((c) => groupList.append(groupButton(c)));
+      $('groups-empty').hidden = true;
+    } else {
+      $('groups-empty').hidden = false;
+    }
+
+    const communityMatches = chats.filter((c) => c.type === 'public' && c.name !== 'public');
+    const communityList = $('communities');
+    communityList.replaceChildren();
+    if (communityMatches.length > 0) {
+      communityMatches.forEach((c) => communityList.append(conversationButton(c)));
+      $('communities-empty').hidden = false;
+    } else {
+      $('communities-empty').hidden = true;
+    }
+  }
+
+  function groupButton(c) {
+    const b = node('button', 'conversation group');
+    b.type = 'button';
+    b.dataset.chatId = c.id;
+    b.setAttribute('aria-current', String(c === active));
+    const last = c.messages[c.messages.length - 1];
+    const info = node('span', 'info');
+    const preview = last ? (last.pending ? 'Sending…' : last.failed ? 'Failed to send' : last.text) : 'Start group conversation';
+    info.append(node('strong', '', c.name), node('small', '', preview));
+    const meta = node('span', 'meta');
+    meta.append(node('time', '', last ? clock(last.at) : ''));
+    if (c.unread > 0 && c !== active) meta.append(node('span', 'unread', String(c.unread)));
+    // Show member count
+    const memberCount = c.participant ? 2 : 0;
+    const members = node('span', 'members');
+    members.append(node('text', '', `${memberCount} members`));
+    b.append(node('span', 'avatar', c.initials), info, meta, members);
+    b.addEventListener('click', () => selectConversation(c.id, true));
+    return b;
+  }
+
+  async function createGroup() {
+    const name = prompt('Enter group name:');
+    if (!name || name.trim().length === 0) return;
+    status('Creating group…');
+    try {
+      const data = await api('/api/chat/conversations/group', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name })
+      });
+      showSearchResult(null);
+      const conv = upsertConversation(data.conversation);
+      sortChats();
+      list();
+      await selectConversation(conv.id, true);
+      await load(conv);
+      status('Group created');
+    } catch (e) {
+      status('Could not create group. Try again.');
+      console.error(e);
+    }
   }
 
   function render(follow) {
@@ -322,9 +386,29 @@
     else { status('Connecting…'); resize(); }
   }
 
-  function connectLive() {
+  // Global token variable - set after auth response
+  let authToken = null;
+
+  // Function to set the auth token from the session cookie (server-side rendered)
+  function setAuthToken(token) {
+    authToken = token;
+  }
+
+  // Presence state
+  let presenceState = new Map();  // conversationId -> Set of userIds currently typing
+  const onlineUsers = new Set();  // Set of userIds currently online
+  const userLastSeen = new Map();  // userId -> timestamp
+
+  // Track typing timeout per conversation
+  const typingTimeouts = new Map();
+
+  // Connect live with presence
+  async function connectLive() {
     if (socket) return;
-    socket = io();
+    // Pass auth token for server-side session validation
+    socket = io({ auth: { token: authToken } }, function() {
+      // Callback fired after connection attempt
+    });
     socket.on('connect', async () => {
       connection('live');
       status('Live connected');
@@ -420,17 +504,388 @@
     sendMessage(message.text, message.clientMessageId);
   }
 
-  $('compose').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const text = input.value.trim();
-    if (!text || !active || !user || !active.joined) return;
-    const clientMessageId = makeClientMessageId();
-    drafts.set(active.id, text);
-    input.value = '';
-    resize();
-    await sendMessage(text, clientMessageId);
+  $('create-group').addEventListener('click', createGroup);
+
+  $('settings').addEventListener('click', () => {
+    window.location.href = '/settings';
   });
 
+  // Attachment menu state
+  let attachmentMenuOpen = false;
+  let pendingUpload = null;
+
+  // Open attachment menu
+  $('attach').addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (attachmentMenuOpen) closeAttachmentMenu();
+    else openAttachmentMenu();
+  });
+
+  function openAttachmentMenu() {
+    attachmentMenuOpen = true;
+    $('compose').classList.add('has-attachment-menu');
+    const menu = createElement('div', 'attachment-menu');
+    menu.innerHTML = `
+      <button type="button" class="attachment-option" data-type="image" aria-label="Image" tabindex="0">Image</button>
+      <button type="button" class="attachment-option" data-type="video" aria-label="Video" tabindex="0">Video</button>
+      <button type="button" class="attachment-option" data-type="audio" aria-label="Audio" tabindex="0">Audio</button>
+      <button type="button" class="attachment-option" data-type="document" aria-label="Document" tabindex="0">Document</button>
+      <button type="button" class="attachment-option cancel" aria-label="Cancel attachment" tabindex="0">Cancel</button>
+    `;
+    const options = menu.querySelectorAll('.attachment-option');
+    options.forEach(btn => {
+      btn.addEventListener('click', () => handleAttachmentType(btn.dataset.type));
+    });
+    $('compose').appendChild(menu);
+    // Focus first option
+    options[0].focus();
+    // Close on outside click
+    setTimeout(() => {
+      document.addEventListener('click', closeAttachmentMenuOnOutside, { once: true });
+    }, 0);
+  }
+
+  function closeAttachmentMenu() {
+    attachmentMenuOpen = false;
+    $('compose').classList.remove('has-attachment-menu');
+    const menu = $('compose').querySelector('.attachment-menu');
+    if (menu) menu.remove();
+    document.removeEventListener('click', closeAttachmentMenuOnOutside);
+  }
+
+  function closeAttachmentMenuOnOutside(event) {
+    if (!event.target.closest('.attachment-menu') && !event.target.isSameNode($('attach'))) {
+      closeAttachmentMenu();
+    }
+  }
+
+  function handleAttachmentType(type) {
+    closeAttachmentMenu();
+    const allowedTypes = {
+      image: ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/svg+xml'],
+      video: ['video/mp4', 'video/quicktime', 'video/x-msvideo', 'video/3gpp'],
+      audio: ['audio/mpeg', 'audio/wav', 'audio/ogg', 'audio/flac'],
+      document: ['application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/vnd.ms-powerpoint']
+    };
+    const input = createElement('input', 'attachment-input');
+    input.type = 'file';
+    input.multiple = false;
+    input.accept = allowedTypes[type] || '';
+    input.style.display = 'none';
+    $('compose').appendChild(input);
+    input.click();
+    input.addEventListener('change', () => handleFileSelect(input.files[0], type), { once: true });
+  }
+
+  async function handleFileSelect(file, type) {
+    if (!file) return closeAttachmentMenu();
+    // Validate file size (25MB max)
+    const maxSize = 25 * 1024 * 1024;
+    if (file.size > maxSize) {
+      showToast('File too large. Maximum size is 25MB.');
+      return closeAttachmentMenu();
+    }
+    // Validate MIME type
+    const allowedMimeTypes = {
+      image: ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/svg+xml'],
+      video: ['video/mp4', 'video/quicktime', 'video/x-msvideo', 'video/3gpp'],
+      audio: ['audio/mpeg', 'audio/wav', 'audio/ogg', 'audio/flac'],
+      document: ['application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/vnd.ms-powerpoint']
+    };
+    const allowed = allowedMimeTypes[type] || [];
+    if (!allowed.includes(file.type) && allowed.length > 0) {
+      showToast(`Invalid file type. Allowed: ${allowed.join(', ')}`);
+      return closeAttachmentMenu();
+    }
+    // Show preview and upload
+    showAttachmentPreview(file, type);
+    await uploadFile(file, type);
+  }
+
+  function showAttachmentPreview(file, type) {
+    closeAttachmentMenu();
+    const preview = createElement('div', 'attachment-preview');
+    preview.dataset.type = type;
+    preview.dataset.file = file.name;
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const content = e.target.result;
+      if (type === 'image') {
+        preview.innerHTML = `<img src="${content}" alt="${file.name}" class="attachment-preview-image" />`;
+      } else if (type === 'video') {
+        preview.innerHTML = `<video controls class="attachment-preview-video"><source src="${content}" type="${file.type}" /></video>`;
+      } else if (type === 'audio') {
+        preview.innerHTML = `<audio controls class="attachment-preview-audio"><source src="${content}" type="${file.type}" /></audio>`;
+      } else if (type === 'document') {
+        const ext = file.name.split('.').pop().toLowerCase();
+        const icons = { pdf: '📄', doc: '📝', xls: '📊', ppt: '📈', jpg: '🖼', png: '🖼', mp4: '🎬', mp3: '🎵' };
+        const icon = icons[ext] || '📄';
+        preview.innerHTML = `<div class="attachment-preview-document"><span>${icon}</span><span>${file.name}</span><span>${formatBytes(file.size)}</span></div>`;
+      }
+      const closeBtn = createElement('button', 'attachment-close');
+      closeBtn.type = 'button';
+      closeBtn.ariaLabel = 'Close preview';
+      closeBtn.addEventListener('click', closeAttachmentPreview);
+      preview.appendChild(closeBtn);
+      $('compose').appendChild(preview);
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function closeAttachmentPreview(event) {
+    if (event) event.target.parentElement.remove();
+    const preview = $('compose').querySelector('.attachment-preview');
+    if (preview) preview.remove();
+  }
+
+  function formatBytes(bytes) {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  // Upload file to S3 via backend
+  async function uploadFile(file, type) {
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('type', type);
+    try {
+      const data = await api('/api/media/upload', {
+        method: 'POST',
+        body: formData,
+        headers: { 'Content-Type': 'multipart/form-data' }
+      });
+      // Send message with media reference
+      const mediaRef = data.url ? { url: data.url, type, name: data.name || file.name } : null;
+      sendMediaMessage(mediaRef);
+      closeAttachmentPreview();
+    } catch (err) {
+      showToast('Upload failed. Please retry.');
+      // Add retry button
+      const preview = $('compose').querySelector('.attachment-preview');
+      if (preview) {
+        const retryBtn = createElement('button', 'attachment-retry');
+        retryBtn.type = 'button';
+        retryBtn.textContent = 'Retry';
+        retryBtn.addEventListener('click', () => uploadFile(file, type));
+        preview.appendChild(retryBtn);
+      }
+    }
+  }
+
+  async function sendMediaMessage(mediaRef) {
+    if (!active || !user || !socket || !socket.connected || !active.joined) return;
+    const chat = active;
+    const clientMessageId = makeClientMessageId();
+    const msg = {
+      id: 'pending-' + clientMessageId,
+      clientMessageId,
+      userId: user.id,
+      sender: user.fullName,
+      text: '',
+      media: mediaRef,
+      out: true,
+      pending: true
+    };
+    // Add pending message to UI immediately
+    chat.messages.push(msg);
+    sortMessages(chat.messages);
+    sortChats();
+    list();
+    if (active === chat) render(nearBottom());
+    // Send via Socket.IO
+    socket.emit('message.create', msg);
+  }
+
+  // Toast notification
+  function showToast(message) {
+    const toast = createElement('div', 'toast');
+    toast.textContent = message;
+    $('compose').appendChild(toast);
+    setTimeout(() => toast.remove(), 5000);
+  }
+
+  function createElement(tag, className) {
+    const el = document.createElement(tag);
+    if (className) el.className = className;
+    return el;
+  }
+
+  // AI Preferences
+  let aiEnabled = true;
+  let aiTone = 'auto';
+
+  // Save AI preferences to localStorage
+  function saveAiPreferences() {
+    try {
+      localStorage.setItem('coveAiPrefs', JSON.stringify({ enabled: aiEnabled, tone: aiTone }));
+    } catch (e) {
+      // Ignore storage errors
+    }
+  }
+
+  // Load AI preferences from localStorage
+  function loadAiPreferences() {
+    try {
+      const prefs = localStorage.getItem('coveAiPrefs');
+      if (prefs) {
+        const p = JSON.parse(prefs);
+        aiEnabled = p.enabled !== false;  // Default to enabled
+        aiTone = p.tone || 'auto';
+      }
+    } catch (e) {
+      // Ignore storage errors
+    }
+  }
+
+  // Fetch predictive typing suggestions from backend
+  async function fetchPredictiveSuggestions() {
+    if (!aiEnabled || !active || !user || !active.joined) {
+      clearAiSuggestions();
+      return;
+    }
+    try {
+      const data = await api('/api/ai/predict', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          conversationId: active.id,
+          draftText: input.value.trim(),
+          tone: aiTone
+        })
+      });
+      displayAiSuggestions(data.suggestions || []);
+    } catch (err) {
+      clearAiSuggestions();
+    }
+  }
+
+  // Fetch smart replies for incoming message
+  async function fetchSmartReplies(incomingMessageText) {
+    if (!aiEnabled || !active || !user) return;
+    try {
+      const data = await api('/api/ai/smart-replies', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          conversationId: active.id,
+          incomingMessageText: incomingMessageText || '',
+          tone: aiTone
+        })
+      });
+      displaySmartReplies(data.replies || []);
+    } catch (err) {
+      // Silently fail - normal chat should remain functional
+    }
+  }
+
+  // Display predictive typing suggestions above composer
+  function displayAiSuggestions(suggestions) {
+    const box = $('ai-suggestions');
+    if (!box) return;
+    if (suggestions.length === 0) {
+      box.hidden = true;
+      return;
+    }
+    box.hidden = false;
+    box.replaceChildren();
+    suggestions.slice(0, 3).forEach((suggestion, i) => {
+      const chip = createElement('button', 'ai-chip');
+      chip.type = 'button';
+      chip.ariaLabel = `AI suggestion ${i + 1}`;
+      chip.textContent = suggestion;
+      chip.addEventListener('click', () => {
+        // Insert suggestion into composer
+        const current = input.value.trim();
+        const newText = current ? current + ' ' + suggestion : suggestion;
+        input.value = newText;
+        input.focus();
+        clearAiSuggestions();
+      });
+      box.append(chip);
+      if (i < 2) box.append(node('span', 'subtle', ' · '));
+    });
+  }
+
+  // Clear predictive typing suggestions
+  function clearAiSuggestions() {
+    const box = $('ai-suggestions');
+    if (box) { box.hidden = true; box.replaceChildren(); }
+  }
+
+  // Display smart reply buttons for incoming messages
+  function displaySmartReplies(replies) {
+    const box = $('ai-smart-replies');
+    if (!box) return;
+    if (replies.length === 0) {
+      box.hidden = true;
+      return;
+    }
+    box.hidden = false;
+    box.replaceChildren();
+    replies.slice(0, 3).forEach((reply, i) => {
+      const btn = createElement('button', 'smart-reply-btn');
+      btn.type = 'button';
+      btn.ariaLabel = `Smart reply ${i + 1}`;
+      btn.textContent = reply;
+      btn.addEventListener('click', () => {
+        insertSmartReply(reply);
+        clearSmartReplyBox();
+      });
+      box.append(btn);
+      if (i < 2) box.append(node('span', 'subtle', ' · '));
+    });
+  }
+
+  // Insert smart reply into composer and send
+  function insertSmartReply(reply) {
+    input.value = (input.value.trim() ? input.value.trim() + ' ' : '') + reply;
+    // Don't auto-send - user must press Send
+    // Hide the smart reply box after selection
+    const box = $('ai-smart-replies');
+    if (box) box.hidden = true;
+  }
+
+  // Clear smart reply box
+  function clearSmartReplyBox() {
+    const box = $('ai-smart-replies');
+    if (box) { box.hidden = true; box.replaceChildren(); }
+  }
+
+  // Toggle AI suggestions enabled/disabled
+  function toggleAiEnabled() {
+    aiEnabled = !aiEnabled;
+    saveAiPreferences();
+    if (!aiEnabled) {
+      clearAiSuggestions();
+      clearSmartReplyBox();
+    }
+  }
+
+  // Apply tone preference to AI requests
+  function setAiTone(tone) {
+    aiTone = tone;
+    saveAiPreferences();
+  }
+
+  // Initialize AI preferences on load
+  loadAiPreferences();
+
+  // AI suggestion display element
+  const aiSuggestionsBox = createElement('div', 'ai-suggestions-box');
+  aiSuggestionsBox.id = 'ai-suggestions';
+  aiSuggestionsBox.role = 'status';
+  aiSuggestionsBox.ariaLive = 'polite';
+  aiSuggestionsBox.hidden = true;
+  $('compose').insertBefore(aiSuggestionsBox, $('attach'));
+
+  const aiSmartRepliesBox = createElement('div', 'ai-smart-replies-box');
+  aiSmartRepliesBox.id = 'ai-smart-replies';
+  aiSmartRepliesBox.role = 'alert';
+  aiSmartRepliesBox.hidden = true;
+  $('compose').insertBefore(aiSmartRepliesBox, $('attach'));
+
+  // Event listeners
   $('back').addEventListener('click', () => { $('shell').classList.remove('open'); $('search').focus(); });
   timeline.addEventListener('scroll', () => { $('jump').hidden = nearBottom(); });
   $('jump').addEventListener('click', bottom);
@@ -454,6 +909,19 @@
     btn.type = 'button';
     btn.addEventListener('click', () => startDirectConversation(foundUser.email));
     box.append(btn);
+    // Copyable invitation link
+    const link = node('a', 'subtle', 'Invite via link');
+    link.href = '#';
+    link.target = '_blank';
+    link.rel = 'noopener';
+    const copyText = prompt('Copy this invitation link:', window.location.origin + '/signup?ref=' + foundUser.email);
+    if (copyText) {
+      navigator.clipboard.writeText(copyText).then(() => {
+        link.textContent = 'Link copied!';
+        setTimeout(() => link.textContent = 'Invite via link', 2000);
+      });
+    }
+    box.append(link);
   }
 
   async function startDirectConversation(email) {
@@ -513,12 +981,25 @@
     list();
   }
 
+  async function loadGroups() {
+    try {
+      const data = await api('/api/chat/groups');
+      data.groups.forEach((g) => upsertConversation(g));
+      sortChats();
+      list();
+    } catch (e) {
+      // Groups may not be enabled; silently continue
+    }
+  }
+
   (async () => {
     try {
       const d = await api('/api/auth/me');
       user = d.user;
       $('profile').textContent = user.fullName.slice(0, 2).toUpperCase();
+      setAuthToken(d.token);  // Set auth token for Socket.IO connection
       await loadConversations();
+      await loadGroups();
       active = chats.find((c) => c.type !== 'direct') || chats[0] || null;
       if (active) {
         active.unread = 0;
@@ -536,6 +1017,80 @@
       status('Unable to load chats. Refresh to retry.');
     }
   })();
+
+  // Presence and typing indicators
+  socket.on("presence:update", (data) => {
+    const { userId, status, conversationId } = data || {};
+    if (userId) {
+      if (status === "online") {
+        onlineUsers.add(userId);
+      } else if (status === "offline") {
+        onlineUsers.delete(userId);
+      }
+      updatePresenceUI(conversationId);
+    }
+  });
+
+  socket.on("typing:started", (data) => {
+    const { userId, conversationId } = data || {};
+    if (!userId || !conversationId) return;
+    if (!presenceState.has(conversationId)) presenceState.set(conversationId, new Set());
+    presenceState.get(conversationId).add(userId);
+    clearTimeout(typingTimeouts.get(conversationId));
+    typingTimeouts.set(conversationId, setTimeout(() => {
+      const users = presenceState.get(conversationId);
+      if (users) users.delete(userId);
+      if (users && users.size > 0) {
+        updateTypingUI(conversationId, Array.from(users));
+      } else {
+        presenceState.delete(conversationId);
+        clearTimeout(typingTimeouts.get(conversationId));
+        updateTypingUI(conversationId, []);
+      }
+    }, 3000));
+    updateTypingUI(conversationId, [userId]);
+  });
+
+  socket.on("typing:stopped", (data) => {
+    const { userId, conversationId } = data || {};
+    if (!userId || !conversationId) return;
+    const users = presenceState.get(conversationId);
+    if (users) users.delete(userId);
+    if (users && users.size > 0) {
+      updateTypingUI(conversationId, Array.from(users));
+    } else {
+      presenceState.delete(conversationId);
+      clearTimeout(typingTimeouts.get(conversationId));
+      updateTypingUI(conversationId, []);
+    }
+  });
+
+  function updatePresenceUI(conversationId) {
+    const convButton = document.querySelector("[data-chat-id=\"" + conversationId + "\"]");
+    if (convButton) {
+      const statusSpan = convButton.querySelector(".presence-status");
+      if (statusSpan) {
+        if (onlineUsers.has(conversationId === active?.id ? active.userId : 0)) {
+          statusSpan.textContent = "Online";
+          statusSpan.className = "presence-status online";
+        } else {
+          statusSpan.textContent = "Offline";
+          statusSpan.className = "presence-status offline";
+        }
+      }
+    }
+  }
+
+  function updateTypingUI(conversationId, typingUserIds) {
+    const typingEl = document.querySelector("#typing-" + conversationId);
+    if (!typingEl) return;
+    if (typingUserIds.length > 0) {
+      typingEl.textContent = typingUserIds.length + " typing…";
+      typingEl.hidden = false;
+    } else {
+      typingEl.hidden = true;
+    }
+  }
 
   resize();
 })();

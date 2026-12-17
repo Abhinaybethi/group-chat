@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cove | Settings</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/css/chat.css"><script src="/js/chat-model.js" defer></script><script src="/js/chat.js" defer></script></head>
+<body><main><p>COVE / SETTINGS</p><h1>Settings</h1>
+
+<div class="settings-section">
+  <h2>Profile</h2>
+  <p>Your account details and profile settings.</p>
+
+  <div class="setting-row">
+    <label>Display Name</label>
+    <input type="text" id="display-name" placeholder="Your display name" />
+    <button id="save-display-name" class="btn-submit">Save</button>
+  </div>
+
+  <div class="setting-row">
+    <label>Avatar</label>
+    <p>Avatar support coming soon.</p>
+  </div>
+
+  <hr />
+
+  <h2>AI Preferences</h2>
+  <p>Configure AI suggestions and tone.</p>
+
+  <div class="setting-row">
+    <label>
+      <input type="checkbox" id="ai-enabled" /> Enable AI suggestions
+    </label>
+  </div>
+
+  <div class="setting-row">
+    <label>Suggestion Tone</label>
+    <select id="ai-tone">
+      <option value="auto">Auto (default)</option>
+      <option value="casual">Casual</option>
+      <option value="professional">Professional</option>
+      <option value="friendly">Friendly</option>
+      <option value="emoji-friendly">Emoji-friendly</option>
+    </select>
+  </div>
+
+  <hr />
+
+  <h2>Privacy</h2>
+  <p>Privacy preferences for your account.</p>
+
+  <div class="setting-row">
+    <label>
+      <input type="checkbox" id="show-online-status" checked /> Show online status
+    </label>
+  </div>
+
+  <div class="setting-row">
+    <label>
+      <input type="checkbox" id="allow-read-receipts" checked /> Send read receipts
+    </label>
+  </div>
+
+  <hr />
+
+  <button id="logout-btn" class="btn-cancel" type="button">Log out</button>
+</div>
+
+<p id="message" role="status" aria-live="polite"></p>
+
+<script>
+  // AI Preferences sync with chat.js
+  document.addEventListener('DOMContentLoaded', () => {
+    const aiEnabled = document.getElementById('ai-enabled');
+    const aiTone = document.getElementById('ai-tone');
+
+    // Load current preferences from localStorage
+    const prefs = JSON.parse(localStorage.getItem('coveAiPrefs') || '{"enabled": true, "tone": "auto"}');
+    aiEnabled.checked = prefs.enabled !== false;
+    aiTone.value = prefs.tone || 'auto';
+
+    // Save preferences when changed
+    aiEnabled.addEventListener('change', () => {
+      const data = { enabled: aiEnabled.checked, tone: aiTone.value };
+      localStorage.setItem('coveAiPrefs', JSON.stringify(data));
+      // Notify chat.js iframe/parent if needed
+      console.log('AI preferences saved:', data);
+    });
+
+    aiTone.addEventListener('change', () => {
+      const data = { enabled: aiEnabled.checked, tone: aiTone.value };
+      localStorage.setItem('coveAiPrefs', JSON.stringify(data));
+      console.log('AI preferences saved:', data);
+    });
+  });
+</script></body></html>
