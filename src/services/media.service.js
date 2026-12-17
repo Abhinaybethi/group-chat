@@ -37,21 +37,23 @@ const fileFilter = (req, file, cb) => {
     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     'application/vnd.ms-powerpoint',
     'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    // Plain-text documents
+    'text/plain',
+    'text/csv',
   ];
 
   const maxSize = (parseInt(process.env.MEDIA_MAX_FILE_SIZE_MB) || DEFAULT_MAX_FILE_SIZE_MB) * 1024 * 1024;
 
-  // Check MIME type
-  if (allowedMimeTypes.includes(file.mimeType)) {
-    // Check file size
-    if (file.size <= maxSize) {
-      cb(null, true);
-    } else {
-      cb(new Error(`File size exceeds ${DEFAULT_MAX_FILE_SIZE_MB} MB limit`), false);
-    }
-  } else {
-    cb(new Error(`Unsupported file type: ${file.mimeType}`), false);
+  // Multer exposes the client-supplied content type as `file.mimetype`.
+  const mimeType = typeof file.mimetype === 'string' ? file.mimetype.toLowerCase() : '';
+
+  // Note: Multer calls the filter before the body is streamed, so `file.size`
+  // is not known yet. The size ceiling is enforced by the `limits.fileSize`
+  // option below, which rejects oversized uploads with LIMIT_FILE_SIZE.
+  if (!allowedMimeTypes.includes(mimeType)) {
+    return cb(new Error(`Unsupported file type: ${mimeType || 'unknown'}`), false);
   }
+  cb(null, true);
 };
 
 // Create multer upload instance - single file upload, 25MB max
@@ -123,7 +125,7 @@ async function handleUpload(req, res, next) {
       'application/vnd.openxmlformats-officedocument.presentationml.presentation': '.pptx',
     };
 
-    const ext = extensionMap[req.file.mimeType] || '.bin';
+    const ext = extensionMap[req.file.mimetype] || '.bin';
 
     // Generate unique S3 object key
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -136,7 +138,7 @@ async function handleUpload(req, res, next) {
 
     // Upload to S3
     await s3Service.uploadFile(objectKey, req.file.buffer, {
-      contentType: req.file.mimeType,
+      contentType: req.file.mimetype,
       originalname: req.file.originalname,
     });
 
@@ -164,10 +166,10 @@ async function handleUpload(req, res, next) {
       'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'document',
     };
 
-    const messageType = messageTypeMap[req.file.mimeType] || 'document';
+    const messageType = messageTypeMap[req.file.mimetype] || 'document';
 
     // Persist message with attachment metadata
-    const text = `(media: ${req.file.originalname || req.file.mimeType})`;
+    const text = `(media: ${req.file.originalname || req.file.mimetype})`;
     const message = store.createMessage(
       conversationId,
       user,
@@ -190,7 +192,7 @@ async function handleUpload(req, res, next) {
       attachment: {
         s3ObjectKey: objectKey,
         originalFilename: req.file.originalname,
-        mimeType: req.file.mimeType,
+        mimeType: req.file.mimetype,
         fileSize: req.file.size,
         messageType,
       },

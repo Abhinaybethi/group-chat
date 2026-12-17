@@ -27,7 +27,11 @@ function createChatRouter(store) {
     if (!session) return res.status(401).json({ ok: false, code: 'UNAUTHENTICATED' });
     req.chatUser = session.user;
     if (req.method === 'POST') {
-      if (!req.is('application/json')) return res.status(415).json({ ok: false, code: 'JSON_REQUIRED' });
+      // Media uploads are multipart/form-data; every other POST must be JSON.
+      const isMultipartUpload = /\/media$/.test(req.path) && req.is('multipart/form-data');
+      if (!isMultipartUpload && !req.is('application/json')) {
+        return res.status(415).json({ ok: false, code: 'JSON_REQUIRED' });
+      }
       if (req.headers['sec-fetch-site'] === 'cross-site' || (req.headers.origin && req.headers.origin !== req.protocol + '://' + req.get('host'))) return res.status(403).json({ ok: false, code: 'ORIGIN_REJECTED' });
     }
     next();
@@ -63,14 +67,34 @@ function createChatRouter(store) {
 
   router.post('/conversations/group', (req, res) => {
     if (!rateLimitLookup(req.chatUser.id)) return res.status(429).json({ ok: false, code: 'RATE_LIMITED' });
-    const groupName = typeof req.body?.groupName === 'string' ? req.body.groupName.trim() : '';
+    const rawName = typeof req.body?.groupName === 'string' ? req.body.groupName
+      : typeof req.body?.name === 'string' ? req.body.name : '';
+    const groupName = rawName.trim();
     if (!groupName) return res.status(422).json({ ok: false, code: 'INVALID_GROUP_NAME' });
+    if (groupName.length > 80) return res.status(422).json({ ok: false, code: 'INVALID_GROUP_NAME' });
     if (groupName === req.chatUser.fullName) return res.status(400).json({ ok: false, code: 'SELF_GROUP' });
-    // create group with creator as first member
-    const group = store.createGroupConversation(groupName, req.chatUser.id, []);
+    const requestedMembers = Array.isArray(req.body?.members) ? req.body.members : [];
+    if (requestedMembers.length > 100) return res.status(422).json({ ok: false, code: 'TOO_MANY_MEMBERS' });
+    // Membership candidates must be real registered users (excluding the creator).
+    const memberIds = requestedMembers
+      .filter((id) => typeof id === 'string' && id && id !== req.chatUser.id)
+      .filter((id) => !!store.findUserById(id))
+      .slice(0, 100);
+    const group = store.createGroupConversation(groupName, req.chatUser.id, memberIds);
     if (!group) return res.status(400).json({ ok: false, code: 'INVALID_CONVERSATION' });
-    // add creator as member (will be added by store function, but let's ensure)
-    return res.status(201).json({ ok: true, group });
+    return res.status(201).json({ ok: true, group, conversation: group });
+  });
+
+  router.post('/conversations/community', (req, res) => {
+    if (!rateLimitLookup(req.chatUser.id)) return res.status(429).json({ ok: false, code: 'RATE_LIMITED' });
+    const rawName = typeof req.body?.name === 'string' ? req.body.name
+      : typeof req.body?.communityName === 'string' ? req.body.communityName : '';
+    const name = rawName.trim();
+    if (!name) return res.status(422).json({ ok: false, code: 'INVALID_COMMUNITY_NAME' });
+    if (name.length > 80) return res.status(422).json({ ok: false, code: 'INVALID_COMMUNITY_NAME' });
+    const community = store.createCommunityConversation(name, req.chatUser.id);
+    if (!community) return res.status(400).json({ ok: false, code: 'INVALID_CONVERSATION' });
+    return res.status(201).json({ ok: true, community, conversation: community });
   });
 
   router.use('/conversations/:id/messages', (req, res, next) => {
@@ -100,58 +124,61 @@ function createChatRouter(store) {
     return res.json({ ok: true, group });
   });
 
-  // GET /api/conversations/:conversationId/media/attachment - Get signed URL for media attachment
-  router.get('/conversations/:conversationId/media/attachment', 
-    async (req, res) => {
-      const conversationId = req.params.conversationId;
-      
-      // Verify conversation membership
-      const conversation = store.getConversation(conversationId);
-      if (!conversation) return res.status(404).json({ ok: false, code: 'CHAT_NOT_FOUND' });
-      
-      if (!store.canAccessConversation(conversationId, req.chatUser.id)) {
-        return res.status(403).json({ ok: false, code: 'FORBIDDEN' });
-      }
-      
-      // Get the message with attachment metadata - look for the most recent media message
-      const messages = store.listMessages(conversationId);
-      const mediaMessage = messages.find(m => m.messageType !== 'text' && m.attachment);
-      
-      if (!mediaMessage || !mediaMessage.attachment?.s3ObjectKey) {
-        return res.status(404).json({ ok: false, code: 'NO_ATTACHMENT' });
-      }
-      
-      try {
-        const s3Service = require('../services/s3.service');
-        const signedUrl = await s3Service.getSignedUrl(mediaMessage.attachment.s3ObjectKey);
-        
-        res.json({
-          ok: true,
-          signedUrl,
-          attachment: {
-            originalFilename: mediaMessage.attachment.originalFilename,
-            mimeType: mediaMessage.attachment.mimeType,
-            fileSize: mediaMessage.attachment.fileSize,
-            messageType: mediaMessage.messageType
-          }
-        });
-      } catch (error) {
-        res.status(500).json({ ok: false, code: 'S3_ERROR', error: error.message });
-      }
+  router.get('/groups/:id/members', (req, res) => {
+    const group = store.getGroup(req.params.id);
+    if (!group) return res.status(404).json({ ok: false, code: 'CHAT_NOT_FOUND' });
+    if (!store.canAccessConversation(req.params.id, req.chatUser.id)) {
+      return res.status(403).json({ ok: false, code: 'FORBIDDEN' });
     }
-  );
+    return res.json({ ok: true, members: group.members });
+  });
 
   router.post('/groups/:id/members', (req, res) => {
-    const { add, remove } = req.body || {};
-    if (add && Array.isArray(add)) {
-      const result = store.addMembersToGroup(req.params.id, add, req.chatUser.id);
-      return res.json({ ok: result });
+    const groupId = req.params.id;
+    if (!store.getGroup(groupId)) return res.status(404).json({ ok: false, code: 'CHAT_NOT_FOUND' });
+    if (!store.canAccessConversation(groupId, req.chatUser.id)) {
+      return res.status(403).json({ ok: false, code: 'FORBIDDEN' });
     }
-    if (remove && Array.isArray(remove)) {
-      const result = store.removeMemberFromGroup(req.params.id, remove[0], req.chatUser.id);
-      return res.json({ ok: result });
+    const { add, remove } = req.body || {};
+    if (Array.isArray(add)) {
+      const result = store.addMembersToGroup(groupId, add, req.chatUser.id);
+      if (!result.ok) {
+        const status = result.code === 'FORBIDDEN' ? 403 : 400;
+        return res.status(status).json({ ok: false, code: result.code });
+      }
+      return res.json({ ok: true, added: result.added, memberCount: result.memberCount, group: store.getGroup(groupId) });
+    }
+    if (Array.isArray(remove) && remove.length) {
+      const result = store.removeMemberFromGroup(groupId, remove[0], req.chatUser.id);
+      if (!result.ok) {
+        const status = result.code === 'FORBIDDEN' ? 403 : result.code === 'CHAT_NOT_FOUND' ? 404 : 400;
+        return res.status(status).json({ ok: false, code: result.code });
+      }
+      return res.json({ ok: true, removed: result.removed, memberCount: result.memberCount, group: store.getGroup(groupId) });
     }
     return res.status(400).json({ ok: false, code: 'MISSING_PARAMS' });
+  });
+
+  router.patch('/groups/:id', (req, res) => {
+    const groupId = req.params.id;
+    if (!store.getGroup(groupId)) return res.status(404).json({ ok: false, code: 'CHAT_NOT_FOUND' });
+    const result = store.renameGroup(groupId, req.body && req.body.name, req.chatUser.id);
+    if (!result.ok) {
+      const status = result.code === 'FORBIDDEN' ? 403 : result.code === 'CHAT_NOT_FOUND' ? 404 : 422;
+      return res.status(status).json({ ok: false, code: result.code });
+    }
+    return res.json({ ok: true, group: result.group });
+  });
+
+  router.post('/groups/:id/leave', (req, res) => {
+    const groupId = req.params.id;
+    if (!store.getGroup(groupId)) return res.status(404).json({ ok: false, code: 'CHAT_NOT_FOUND' });
+    const result = store.leaveGroup(groupId, req.chatUser.id);
+    if (!result.ok) {
+      const status = result.code === 'CHAT_NOT_FOUND' ? 404 : 400;
+      return res.status(status).json({ ok: false, code: result.code });
+    }
+    return res.json({ ok: true, left: result.left });
   });
 
   // POST /api/conversations/:conversationId/media - Upload media attachment
@@ -174,8 +201,7 @@ function createChatRouter(store) {
         }
 
         if (!store.canAccessConversation(conversationId, user.id)) {
-          // Clean up S3 upload using mediaService
-          await mediaService.fileFilter ? null : await require('../services/s3.service').deleteFile(req.file.key || '');
+          // Nothing was written to the store yet, so there is nothing to clean up.
           return res.status(403).json({ ok: false, code: 'FORBIDDEN' });
         }
 
@@ -206,7 +232,7 @@ function createChatRouter(store) {
           'application/vnd.openxmlformats-officedocument.presentationml.presentation': '.pptx',
         };
 
-        const ext = extensionMap[req.file.mimeType] || '.bin';
+        const ext = extensionMap[req.file.mimetype] || '.bin';
 
         // Generate unique S3 object key
         const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -219,7 +245,7 @@ function createChatRouter(store) {
 
         // Upload to S3
         await s3Service.uploadFile(objectKey, req.file.buffer, {
-          contentType: req.file.mimeType,
+          contentType: req.file.mimetype,
           originalname: req.file.originalname,
         });
 
@@ -247,43 +273,126 @@ function createChatRouter(store) {
           'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'document',
         };
 
-        const messageType = messageTypeMap[req.file.mimeType] || 'document';
+        const messageType = messageTypeMap[req.file.mimetype] || 'document';
 
-        // Persist message with attachment metadata
-        const text = `(media: ${req.file.originalname || req.file.mimeType})`;
+        // Persist message together with attachment metadata so the media stays
+        // reachable after a refresh and through the archive job.
+        const text = `(media: ${req.file.originalname || req.file.mimetype})`;
+        const attachment = {
+          s3ObjectKey: objectKey,
+          originalFilename: req.file.originalname,
+          mimeType: req.file.mimetype,
+          fileSize: req.file.size,
+          messageType
+        };
         const message = store.createMessage(
           conversationId,
           user,
           text,
           null,
-          { messageType }
+          { messageType, attachment }
         );
 
-        // Broadcast the message to conversation members
-        req.app.locals.broadcastMessage?.(conversationId, {
-          ...message,
-          attachment: {
-            s3ObjectKey: objectKey,
-            originalFilename: req.file.originalname,
-            mimeType: req.file.mimeType,
-            fileSize: req.file.size,
-            messageType,
-          },
-        });
-
-        res.status(201).json({ ok: true, message, attachment: { s3ObjectKey: objectKey } });
-      } catch (error) {
-        // If database persistence fails, attempt S3 cleanup
+        // Issue an initial short-lived signed URL so the sender can render the
+        // attachment immediately. Clients refresh it through /media/:messageId/url.
+        let signedUrl = null;
         try {
-          const s3Service = require('../services/s3.service');
-          // Attempt to delete the S3 object if it was uploaded
-        } catch (cleanupError) {
-          // Log cleanup failure but don't crash
+          signedUrl = await require('../services/s3.service').getSignedUrl(objectKey);
+        } catch (signError) {
+          signedUrl = null;
         }
+
+        // Broadcast the message to conversation members
+        req.app.locals.broadcastMessage?.(conversationId, { ...message, attachment, signedUrl });
+
+        res.status(201).json({
+          ok: true,
+          message,
+          attachment: { ...attachment, signedUrl }
+        });
+      } catch (error) {
         next(error);
       }
     }
   );
+
+  // GET /api/chat/conversations/:conversationId/media/:messageId/url
+  // Refresh (or fetch) a short-lived signed URL for one attachment.
+  router.get('/conversations/:conversationId/media/:messageId/url', async (req, res) => {
+    const { conversationId, messageId } = req.params;
+    if (!store.getConversation(conversationId)) return res.status(404).json({ ok: false, code: 'CHAT_NOT_FOUND' });
+    if (!store.canAccessConversation(conversationId, req.chatUser.id)) {
+      return res.status(403).json({ ok: false, code: 'FORBIDDEN' });
+    }
+    const message = store.listMessages(conversationId).find((m) => m.id === messageId);
+    if (!message || !message.attachment || !message.attachment.s3ObjectKey) {
+      return res.status(404).json({ ok: false, code: 'NO_ATTACHMENT' });
+    }
+    try {
+      const signedUrl = await require('../services/s3.service').getSignedUrl(message.attachment.s3ObjectKey);
+      return res.json({ ok: true, signedUrl, attachment: message.attachment, expiresInSeconds: 900 });
+    } catch (error) {
+      return res.status(500).json({ ok: false, code: 'S3_ERROR' });
+    }
+  });
+
+  // GET /api/chat/media/* - Stream a locally stored attachment.
+  // Only used when AWS_S3_BUCKET is not configured; S3 deployments serve the
+  // equivalent bytes through short-lived signed URLs instead.
+  router.get('/media/{*objectPath}', async (req, res) => {
+    const s3Service = require('../services/s3.service');
+    if (s3Service.isS3Enabled) return res.status(404).json({ ok: false, code: 'NOT_FOUND' });
+    // Express 5 exposes wildcard params as an array of segments.
+    const rawParam = req.params.objectPath;
+    const raw = Array.isArray(rawParam) ? rawParam.join('/') : String(rawParam || '');
+    const key = raw.split('/').map((segment) => {
+      try { return decodeURIComponent(segment); } catch { return segment; }
+    }).join('/');
+    // Object keys are namespaced as media/<conversationId>/<userId>/<file>.
+    const parts = key.split('/');
+    if (parts.length < 4 || parts[0] !== 'media') {
+      return res.status(400).json({ ok: false, code: 'INVALID_OBJECT_KEY' });
+    }
+    const conversationId = parts[1];
+    if (!store.getConversation(conversationId)) return res.status(404).json({ ok: false, code: 'CHAT_NOT_FOUND' });
+    if (!store.canAccessConversation(conversationId, req.chatUser.id)) {
+      return res.status(403).json({ ok: false, code: 'FORBIDDEN' });
+    }
+    try {
+      const { buffer, contentType, originalname } = await s3Service.readLocalFile(key);
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Content-Length', String(buffer.length));
+      res.setHeader('Cache-Control', 'private, max-age=600');
+      res.setHeader('Content-Disposition', `inline; filename="${String(originalname || 'attachment').replace(/"/g, '')}"`);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      return res.status(200).send(buffer);
+    } catch (error) {
+      return res.status(404).json({ ok: false, code: 'NOT_FOUND' });
+    }
+  });
+
+  // Translate Multer validation failures into explicit API errors. Registered
+  // as router-level error middleware so it only runs when an error is raised
+  // (the normal request path is never affected).
+  router.use((err, req, res, next) => {
+    if (!err) return next();
+    if (err instanceof multer.MulterError) {
+      if (err.code === 'LIMIT_FILE_SIZE') {
+        return res.status(413).json({ ok: false, code: 'FILE_TOO_LARGE' });
+      }
+      if (err.code === 'LIMIT_UNEXPECTED_FILE') {
+        return res.status(400).json({ ok: false, code: 'INVALID_FILE_FIELD' });
+      }
+      return res.status(400).json({ ok: false, code: 'INVALID_FILE' });
+    }
+    if (/Unsupported file type/i.test(err.message || '')) {
+      return res.status(415).json({ ok: false, code: 'INVALID_FILE_TYPE' });
+    }
+    if (/File size exceeds/i.test(err.message || '')) {
+      return res.status(413).json({ ok: false, code: 'FILE_TOO_LARGE' });
+    }
+    return next(err);
+  });
 
   return router;
 }

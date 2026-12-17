@@ -1,6 +1,246 @@
 # Cove — Group Chat Application
 
-A WhatsApp-inspired application built incrementally using Node.js, Express and vanilla JavaScript.
+A WhatsApp-inspired real-time messaging application built incrementally with Node.js, Express, Socket.IO and vanilla JavaScript.
+
+---
+
+## Overview
+
+Cove is a fully functional, responsive, real-time messaging app. Users sign up with a verified-format identity, land in a dark-teal chat workspace, and exchange messages over Socket.IO with persistent SQLite storage, multimedia attachments, Gemini-powered writing assistance, presence, typing indicators, read receipts, private groups and public communities.
+
+Everything the UI offers is wired to a real backend call. There is no mocked presence, no fabricated AI output and no simulated upload progress — when Gemini has no API key the suggestion chips simply stay empty, and when S3 is not configured attachments are stored in a private on-disk store through the same interface.
+
+**Current release: Phase 19 (releasePhase 19).**
+
+### Feature highlights
+
+| Area | What works |
+| --- | --- |
+| **Auth** | Email + phone signup/login, `scrypt` password hashing, HttpOnly `SameSite=Strict` session cookies, SHA-256-hashed session tokens in SQLite, login throttling, origin/CSRF checks, editable display name (`PATCH /api/auth/profile`) |
+| **Conversations** | Direct messages (email discovery + invitation links), private groups with an admin flag and member management, public communities, and seeded public rooms — each in its own sidebar section |
+| **Messaging** | Socket.IO delivery with REST persistence, optimistic sends, pending/failed states, retry, client-message-id idempotency, unread badges, per-conversation previews, chronological ordering, in-conversation search |
+| **Multimedia** | Images, video, audio and documents via multipart upload, drag-and-drop, clipboard paste, preview + cancel, real XHR upload progress, MIME allow-list, 25 MB ceiling, private storage with 15-minute signed URLs, image lightbox, video/audio/document rendering, signed-URL refresh |
+| **Gemini AI** | Predictive typing chips (350 ms debounce, stale-response guard, duplicate-word prevention), smart reply buttons, tone preference, informed opt-in consent, per-user + per-conversation suggestion cache, membership verification before any context leaves the server |
+| **Presence & receipts** | Real online/offline state, typing indicators, delivered and read receipts, privacy toggles for online status and read receipts |
+| **UI** | Dark-teal identity, four responsive breakpoints (1024/820/680/420), mobile single-column layout, reduced-motion support, skeletons, toasts, emoji picker, conversation info panel, dark mode throughout, Lighthouse accessibility/best-practices/SEO at 100 % |
+
+---
+
+## Architecture
+
+```text
+group-chat-app/
+├── server.js                     # HTTP server + attachLive() wiring, graceful shutdown
+├── src/
+│   ├── app.js                    # Express app factory, middleware, route mounting
+│   ├── auth/
+│   │   ├── password.js           # scrypt hash/verify
+│   │   └── session.js            # opaque token issue/verify, cookie options
+│   ├── db/
+│   │   └── store.js              # schema, migrations, and all persistence
+│   ├── middleware/
+│   │   ├── security.js           # CSP, HSTS, nosniff, frame-ancestors, referrer
+│   │   └── errors.js             # 404 + central error handler
+│   ├── routes/
+│   │   ├── pages.routes.js       # /signup /login /account /settings /chat
+│   │   ├── auth.routes.js        # signup, login, me, profile, logout
+│   │   ├── chat.routes.js        # conversations, messages, groups, communities, media
+│   │   └── ai.routes.js          # createAiRouter(store): predict, smart-replies, health
+│   ├── services/
+│   │   ├── aiSuggestions.service.js  # membership check, cache, rate limiting
+│   │   ├── gemini.service.js     # @google/genai client, prompt building
+│   │   ├── media.service.js      # multer config, MIME allow-list, size limits
+│   │   └── s3.service.js         # S3 + local private-disk storage adapter
+│   └── socket-io/
+│       ├── index.js              # singleton Socket.IO server on the same port
+│       ├── middleware.js         # allowRequest origin gate, session auth, rooms
+│       ├── broadcast.js          # message.created vs transient-event dispatch
+│       ├── lifecycle.js          # logout disconnect + expired-session sweep
+│       └── handlers/chat.js      # join/leave room, new_message, typing, presence, receipts
+├── public/
+│   ├── css/chat.css              # dark-teal design system + responsive breakpoints
+│   └── js/
+│       ├── chat.js               # main chat client
+│       ├── chat-model.js         # pure conversation helpers
+│       └── settings.js           # self-contained settings client
+├── views/                        # signup, login, account, settings, chat
+└── tests/                        # 8 Jest suites (112 tests)
+```
+
+**Request flow.** The browser authenticates with the `cove_session` HttpOnly cookie. REST is the write path: a message is validated, persisted by `store.js`, and only then handed to `app.locals.broadcastMessage`, which re-validates each room member's session before emitting. Socket.IO shares the same HTTP server and port — there is no second server.
+
+**Security model.** Identity comes only from the server-side session resolved from the cookie. Client-supplied sender IDs are ignored. Conversation access is checked against `conversation_members` for private rooms. AI requests verify membership *before* any draft or message text is sent to Google. Media is never public: every read goes through an authorized endpoint that issues a short-lived signed URL.
+
+---
+
+## Setup
+
+**Requirements:** Node.js 22.13+ and npm. The project uses the built-in `node:sqlite` module, experimental in Node 22.
+
+```bash
+npm ci
+npm test -- --runInBand
+npm start
+```
+
+Open <http://127.0.0.1:3000/signup>. Signup creates a real account, signs in and opens `/chat`. Log out and sign back in with either the email or the phone number. User data and messages persist across restarts.
+
+### Configuration
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `PORT` | `3000` | HTTP + WebSocket port (shared) |
+| `HOST` | `127.0.0.1` | Bind address |
+| `DATABASE_PATH` | `data/cove.sqlite` | SQLite database file |
+| `NODE_ENV` | — | `production` makes the session cookie `Secure` (requires HTTPS) |
+| `GEMINI_API_KEY` | — | Enables Gemini suggestions; without it the AI endpoints return empty lists |
+| `GEMINI_MODEL` | `gemini-2.0-flash` | Gemini model used for suggestions |
+| `AWS_S3_BUCKET` | — | Private S3 bucket; when unset, the local private-disk store is used |
+| `AWS_REGION` | `us-east-1` | S3 region |
+| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | — | S3 credentials |
+| `MEDIA_MAX_FILE_SIZE_MB` | `25` | Upload ceiling |
+| `MEDIA_URL_EXPIRY_SECONDS` | `900` | Signed-URL lifetime (15 minutes) |
+| `LOCAL_MEDIA_ROOT` | `data/media` | Private root for the local storage fallback |
+
+---
+
+## Database
+
+SQLite via the built-in `node:sqlite` driver. The schema is created idempotently on startup and migrated in place, so existing databases are upgraded without losing records.
+
+### Tables
+
+| Table | Purpose |
+| --- | --- |
+| `users` | Accounts: `full_name`, unique normalized `email`, unique `phone`, `country`, `password_hash` |
+| `sessions` | SHA-256-hashed opaque tokens, `expires_at`, user FK |
+| `conversations` | Rooms with `type` (`direct` / `public` / `group` / `community`), `direct_key` uniqueness for DMs |
+| `conversation_members` | Membership with `joined_at` and the Phase 19 `is_admin` flag |
+| `messages` | `message`, `created_at`, `client_message_id` (idempotency), and the five media metadata columns `s3_object_key`, `original_filename`, `mime_type`, `file_size`, `message_type` |
+| `archived_chats` | Messages moved out of the hot table by the archival job |
+| `suggestion_cache` | Per-user Gemini suggestion cache with `expires_at` |
+
+### Migrations applied in Phase 19
+
+All migrations are additive `ALTER TABLE ... ADD COLUMN` / `CREATE TABLE IF NOT EXISTS` statements that ignore the "duplicate column" error:
+
+1. `messages.s3_object_key`
+2. `messages.original_filename`
+3. `messages.mime_type`
+4. `messages.file_size`
+5. `messages.message_type` (defaults to `text`)
+6. `conversation_members.is_admin` (defaults to `0`)
+7. `suggestion_cache` table
+8. `archived_chats` table
+9. `conversations.type` extended with the `community` value
+
+No existing row is rewritten or deleted by any migration.
+
+---
+
+## Gemini AI setup
+
+Cove uses the official `@google/genai` SDK.
+
+```bash
+set GEMINI_API_KEY=your-key-here
+set GEMINI_MODEL=gemini-2.0-flash   # optional
+npm start
+```
+
+`src/app.js` initializes the client when `GEMINI_API_KEY` is present. `GET /api/ai/health` reports `aiAvailable: true` only when the client is configured.
+
+**How the AI flow is protected:**
+
+- The router is `createAiRouter(store)`, mounted at `/api/ai`, and every route requires an authenticated session (the same HttpOnly cookie).
+- Before any context is sent to Google, the service verifies the caller is a member of the target conversation. A non-member receives `403 FORBIDDEN` and nothing is transmitted.
+- The service takes the `userId` explicitly. There is no shared mutable "current user" state, so concurrent requests from different users cannot observe each other's identity.
+- Suggestions are cached per user, conversation, draft and tone in `suggestion_cache` (60 s for drafts, 5 min for smart replies) and pruned opportunistically.
+- The UI requires informed opt-in consent before sending drafts and recent messages to Google. The preference is stored in `localStorage` and can be revoked at any time on `/settings`.
+- Without an API key the endpoints return `{ ok: true, suggestions: [], count: 0 }` — an honest empty result, never fabricated content.
+
+---
+
+## S3 (multimedia) setup
+
+Attachments are written to a **private** bucket and served through short-lived signed URLs. Nothing is publicly readable.
+
+```bash
+set AWS_S3_BUCKET=cove-media
+set AWS_REGION=us-east-1
+set AWS_ACCESS_KEY_ID=...
+set AWS_SECRET_ACCESS_KEY=...
+set MEDIA_MAX_FILE_SIZE_MB=25
+set MEDIA_URL_EXPIRY_SECONDS=900
+npm start
+```
+
+**Local fallback.** When `AWS_S3_BUCKET` is unset (local development, CI, offline verification), `src/services/s3.service.js` serves the identical interface from a private directory (`LOCAL_MEDIA_ROOT`, default `data/media`). Both modes keep objects non-public: reads always go through an authorized route that checks conversation membership and then issues a 15-minute signed URL. The local resolver rejects path-traversal attempts.
+
+**Upload path.** `POST /api/chat/conversations/:conversationId/media` accepts `multipart/form-data` with the field `file`. Multer enforces the MIME allow-list and `limits.fileSize`; oversized uploads return `413 FILE_TOO_LARGE`, disallowed types return `415 INVALID_FILE_TYPE`. The MIME check reads `file.mimetype` (Multer's spelling), and the size ceiling is enforced by `limits.fileSize` because `fileFilter` runs before the body is streamed and therefore never sees `file.size`.
+
+---
+
+## Testing
+
+```bash
+npm test -- --runInBand          # full suite
+npx jest tests/e2e.test.js --runInBand   # Phase 19 end-to-end suite
+```
+
+**Current result: 112 tests passing across 8 suites** (51 pre-existing Phase 1–13 tests plus 61 Phase 19 tests).
+
+| Suite | Coverage |
+| --- | --- |
+| `validation.test.js` | Signup/login field validation |
+| `auth.test.js` | Password hashing, session lifecycle |
+| `server.test.js` | Health endpoint, static serving, 404 handling |
+| `socket.test.js` | Socket authentication and identity spoofing |
+| `personal.test.js` | Direct conversations, membership, delivery isolation |
+| `rooms.test.js` | Room join/leave authorization |
+| `storage.test.js` | Persistence and idempotency |
+| `e2e.test.js` | Groups, communities, multimedia, AI, real-time, security, profile, UI assets |
+
+The Phase 19 suite additionally asserts that the composer form is wired (so sending never navigates), that non-message broadcast payloads are ignored, that attachment images are not lazy-loaded, and that the page ships no duplicate element IDs.
+
+---
+
+## Known limitations
+
+These are deliberate, documented boundaries — not silent gaps.
+
+**Infrastructure**
+- Everything runs in a single Node process. Horizontal scaling needs a Socket.IO adapter (Redis) and shared rate-limit state.
+- Node 22's built-in SQLite is experimental. Migrate to a supported storage engine before a public launch.
+- Broadcasts, rooms and rate limits are in-process.
+
+**Media**
+- Local fallback storage is single-node and not shared between instances.
+- The signed-URL lifetime is fixed at 15 minutes; the client refreshes on demand, but an attachment opened after a long idle may briefly show "Attachment unavailable" until the refresh completes.
+- No server-side image thumbnail or video transcoding pipeline; large media is served as uploaded.
+
+**AI**
+- Suggestions require a valid `GEMINI_API_KEY`. Without one, the feature is present but returns empty results — deliberately, so the UI never shows invented content.
+- The suggestion cache is not shared between instances.
+
+**Messaging**
+- History is returned in full with no cursor pagination.
+- Posting idempotency is best-effort per sender and conversation.
+- Reconnect recovery re-fetches history over REST rather than performing a sequence-based delta sync.
+- The expired-session sweep runs every 10 seconds, so an idle expired socket can survive until the next sweep or event.
+- No per-connection rate limiting or connection-count cap on sockets.
+
+**Product**
+- User discovery is exact-email only — there is no directory listing, and lookups are rate limited to 20 per minute per user.
+- Signups have no email or phone ownership verification, and there is no account recovery.
+- There is no push notification, offline queue or read-receipt fan-out to users who are not currently connected.
+- Avatar upload is not implemented (the initials avatar is used).
+
+---
+
+# Phase history
+
+The sections below record the implementation history of the project in order.
 
 ## Phase 2: real signup and login
 
@@ -388,4 +628,137 @@ pm test -- --runInBand: **51 passed, 7 suites** (includes 5 focused Phase 12 int
 - Room key verification uses sorted user ID collision; strict cryptographic verification can be added in a future phase.
 - Single-process in-memory rate limiting and Socket.IO rooms (no Redis adapter/horizontal scaling).
 - Conversations remain public to signed-in users; no private per-user rooms yet.
+
+---
+
+## Phase 19: complete messaging application
+
+Phase 19 closes the gap between the Phase 13 foundations and a finished product. It is split into six sub-phases, each verified before the next began.
+
+### Phase 19A — identity and conversation types
+
+- Socket.IO authentication re-verified end to end: the handshake cookie is the only credential.
+- User discovery by email and invitation links (`/signup?ref=<email>`).
+- Private groups: backend store methods for create, list, rename, add/remove members, leave, and an `is_admin` flag on `conversation_members`.
+- Public communities introduced as a **distinct** conversation type so `PUBLIC COMMUNITIES` and `PUBLIC CONVERSATIONS` no longer list the same rooms.
+
+### Phase 19B — multimedia sharing
+
+- Attachment menu (image / video / audio / document), drag-and-drop and clipboard paste.
+- Preview with cancel, real XHR upload progress, retry on failure, explicit error states.
+- MIME allow-list and a 25 MB ceiling enforced by `limits.fileSize`.
+- Rendering: image with lightbox, video and audio players, document download card.
+- Signed URLs with on-demand refresh when a URL expires.
+
+### Phase 19C — Gemini AI
+
+- Predictive typing chips: 350 ms debounce, stale-response guard, duplicate-word prevention.
+- Smart reply buttons for the latest inbound message.
+- Tone preference (auto / casual / professional / friendly / emoji-friendly).
+- Informed opt-in consent before any draft or message text is sent to Google.
+- Preference persisted in `localStorage` and editable on `/settings`.
+
+### Phase 19D — presence, receipts and conversation management
+
+- Real online/offline state derived from live sockets.
+- Typing indicators with rate-limited emissions.
+- Delivered and read receipts, enforced server-side and gated by the privacy preference.
+- Unread counters, message previews, chronological ordering, in-conversation search.
+- Conversation info panel with rename, leave and member removal.
+
+### Phase 19E — interface polish
+
+- Sidebar sections for direct messages, private groups, public communities and public conversations.
+- Chat header actions, emoji picker, and a self-contained settings page at `/settings`.
+- Responsive breakpoints at 1024 / 820 / 680 / 420 px, reduced-motion support, skeletons, toasts, lightbox.
+
+### Phase 19F — hardening, QA and documentation
+
+Backend and API work:
+
+- `createAiRouter(store)` mounted at `/api/ai` with session auth, origin checks and membership verification.
+- `aiSuggestions.service` refactored to take the `userId` explicitly — no shared mutable "current user" state.
+- `suggestion_cache` table plus store accessors for the Gemini cache.
+- `message:delivered` and `message:read` socket handlers now reply with acknowledgements and enforce membership.
+- `PATCH /api/auth/profile` endpoint and `store.updateDisplayName`.
+- Community creation route and store method.
+- Multer error handling moved to router-level error middleware.
+
+Client work:
+
+- Group-creation modal with member search and chips replaces the `prompt()` call.
+- Settings page rewritten as a self-contained client (`public/js/settings.js`); it no longer loads the chat client.
+- Privacy preferences (online status, read receipts) wired into the chat client.
+- Duplicate AI-box element IDs removed.
+
+### Bugs found and fixed during Phase 19F QA
+
+| # | Symptom | Root cause | Fix |
+| --- | --- | --- | --- |
+| 1 | Enter / Send reloaded the page and lost the message | The composer `<form>` had **no** `submit` handler, so the browser performed a native GET submission | Added a `submit` handler with `preventDefault()` that routes to `sendMessage()` |
+| 2 | Timeline went blank after any presence/typing event | Presence and typing broadcasts were shaped like persisted messages, so they were inserted into the timeline without an `at` timestamp; `sortChats()` then threw `TypeError: Cannot read properties of undefined (reading 'localeCompare')` | Presence and typing now emit under their own event names (`presence:update`, `typing:started`, `typing:stopped`) with flat payloads; the client also guards on `message.id` / `message.at` |
+| 3 | Every upload was rejected as an unsupported type | The filter read `file.mimeType`, but Multer exposes `file.mimetype` | Read the correct property |
+| 4 | `raw.split is not a function` on media download | Express 5 wildcard params arrive as an **array**, not a string | Join the array before parsing |
+| 5 | Multer errors bypassed the API | The 4-arity error handler was registered as a route handler, breaking the normal request path | Registered as `router.use((err, req, res, next) => …)` at the end of the router |
+| 6 | `raw.split is not a function` on media download (Express 5) | `'/media/*'` is invalid under path-to-regexp v8 | Changed to `'/media/{*objectPath}'` |
+| 7 | AI endpoints rejected every request | The router was not mounted and used a module-level store | Mounted `createAiRouter(store)` at `/api/ai` and bound the store explicitly |
+| 8 | AI health always reported `aiAvailable: false` | `geminiService.isAvailable` was compared as a property, not called | Added `isAvailable()` to the Gemini service and call it |
+| 9 | Attachments were invisible after a page reload | `loading="lazy"` on an `<img>` with no intrinsic dimensions gives a zero-size box, and Chrome then defers the fetch forever | Load attachment images eagerly and reserve space with `min-height` on the wrapper |
+| 10 | The emoji picker could not be dismissed | The outside-click listener used `{ once: true }`, so the first emoji click consumed it | Use a persistent listener removed on close, and close on `Escape` |
+| 11 | The header kept showing a group after leaving it | The leave handler assigned `active` **before** calling `selectConversation(active.id)`, triggering its `active === chat` short-circuit | Select the next conversation without pre-assigning `active` |
+| 12 | Horizontal overflow on screens ≤ 400 px | The page-level `body>main` rule (intended for the settings page) also added 20 px side padding to the chat shell, and `.heading` could not shrink | Scoped the rule to `body>main:not(.shell)` and allowed `.heading` to shrink |
+| 13 | The back arrow was visible on desktop | The mobile query set `.back { display: block }` but no base rule hid it | Added a base `.back { display: none }` |
+| 14 | The profile link failed `label-content-name-mismatch` | The accessible name "Your account" did not contain the visible initials | The accessible name now includes the initials |
+
+### Verification results
+
+**Automated tests**
+
+- Full suite: **112 passed, 8 suites** (51 pre-existing + 61 new in `tests/e2e.test.js`).
+- The Phase 19 suite covers groups, communities, multimedia, AI, real-time delivery, security, profile and UI assets.
+
+**Browser QA (in-app Chromium, isolated QA database)**
+
+- Signup → `/chat`, Socket.IO status **Live**, zero console errors, zero duplicate element IDs.
+- Sidebar sections correctly separated — no room listed in two sections.
+- Group creation via the modal (renders "QA Crew / 1 member", badge `GROUP`, kind "Private group").
+- Community creation via the modal (renders in `PUBLIC COMMUNITIES`, badge `COMMUNITY`).
+- Member lookup and chips; the added member then sees the group, can post to it, and receives `403` for a group they are not in.
+- Live inbound message from a second Socket.IO user rendered in the timeline.
+- Browser send via the **Send button** and via the **Enter key** both persist (URL unchanged, input cleared, status "Sent").
+- Image upload end to end: `POST 201`, attachment metadata persisted (`type: image`, `image/png`, `qa-pixel.png`), `<img class="attachment-image">` rendered at natural 4×4, media bytes fetched through the authorized `GET`.
+- Media persistence after reload confirmed (image decodes to 4×4 once the eager-load fix landed).
+- Settings page: display-name save → `PATCH /api/auth/profile` → persisted; AI and privacy toggles persist in `localStorage` across reload; logout revokes the session (`/api/auth/me` → `401`) and redirects to `/login`.
+- Privacy preferences verified in both directions: with read receipts off the client emits `message:delivered` but **not** `message:read`; with them on it emits both. With online status off, no presence label is rendered.
+- Message search returns matches and jumps to the highlighted message.
+- Info panel shows the member list; rename updates the sidebar; leave removes the group and switches to the next conversation.
+- Emoji picker inserts into the composer and closes on outside click and `Escape`.
+- Responsive layout verified at 1280 / 1000 / 800 / 660 / 400 / 360 px via Chrome DevTools Protocol viewport emulation: two-column layout above 680 px, single-column below, **no horizontal overflow at any width**.
+
+**Lighthouse (`/chat`)** — Accessibility **1.00**, Best Practices **1.00**, SEO **1.00**, zero failures.
+
+**Measured performance** (isolated database, 30–40 samples per endpoint)
+
+| Metric | Value |
+| --- | --- |
+| Server startup | 435 ms |
+| `GET /health` | p50 1.07 ms · p95 3.96 ms |
+| `GET /api/chat/conversations` | p50 1.30 ms · p95 2.70 ms |
+| `GET /api/chat/groups` | p50 1.34 ms · p95 2.64 ms |
+| `GET /api/auth/me` | p50 1.14 ms · p95 2.44 ms |
+| Message write (POST) | p50 2.94 ms · p95 6.72 ms |
+| History query (40 messages) | p50 1.21 ms · p95 1.89 ms |
+| Socket.IO connect | 1.20 ms |
+| Socket delivery round-trip | p50 2.27 ms · p95 2.61 ms · max 3.00 ms |
+| Server working set | 76.1 MB |
+| Production dependencies | 8 packages · 18.4 MB installed |
+| `chat.js` / `chat.css` / `settings.js` | 73.7 KB / 18.2 KB / 5.3 KB |
+
+**External verification status**
+
+| Service | Status |
+| --- | --- |
+| Gemini | **Not verified against the live API** — no `GEMINI_API_KEY` is configured in this environment. `GET /api/ai/health` reports `aiAvailable: false`, and suggestions correctly return `{ suggestions: [], count: 0 }` rather than fabricated content. The route auth, origin rejection (`403`), membership rejection (`403`) and cache paths are all verified. |
+| AWS S3 | **Not verified against the live service** — no AWS credentials or bucket are available in this environment. The S3 code path is preserved and the storage adapter is exercised through the local private-disk fallback, which was verified end to end (upload → persisted metadata → authorized signed URL → byte fetch). |
+| Deployment | **Intentionally not performed.** No AWS deployment was attempted, per the project constraints. |
 

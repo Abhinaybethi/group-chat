@@ -1,36 +1,30 @@
 'use strict';
 
-const Store = require('../db/store');
 const geminiService = require('./gemini.service');
-
-const DEFAULT_RETENTION_HOURS = 24;
-const DEFAULT_BATCH_SIZE = 100;
 
 /**
  * AI Suggestions Service - handles authenticated AI suggestion generation
  * with conversation membership verification, caching, and rate limiting.
+ *
+ * The authenticated user is always passed explicitly by the caller. There is
+ * no shared mutable "current user" state, so concurrent requests from
+ * different users can never observe each other's identity.
  */
 
 let storeInstance = null;
-let userIdCache = null;
 
 /** Set the store instance (called from app setup) */
 function setStore(store) {
   storeInstance = store;
 }
 
-/** Set the authenticated user ID (from middleware) */
-function setUserId(id) {
-  userIdCache = id;
-}
-
 /** Get cached suggestions */
 function getCachedSuggestion(key) {
   if (!storeInstance) return null;
   try {
-    const db = storeInstance.db;
-    const row = db.prepare('SELECT data FROM suggestion_cache WHERE cache_key = ?').get(key);
-    return row ? row.data : null;
+    const row = storeInstance.getSuggestionCache(key);
+    if (!row) return null;
+    return JSON.parse(row.data);
   } catch (e) {
     return null;
   }
@@ -40,25 +34,17 @@ function getCachedSuggestion(key) {
 function setCachedSuggestion(key, data, ttlSeconds = 120) {
   if (!storeInstance) return;
   try {
-    const db = storeInstance.db;
-    const expiresAt = Date.now() + ttlSeconds * 1000;
-    db.prepare(
-      'INSERT OR REPLACE INTO suggestion_cache (cache_key, data, expires_at) VALUES (?, ?, ?)'
-    ).run(key, JSON.stringify(data), expiresAt);
-
-    // Cleanup expired entries
-    db.prepare('DELETE FROM suggestion_cache WHERE expires_at < ?').run(Date.now());
+    storeInstance.setSuggestionCache(key, JSON.stringify(data), Date.now() + ttlSeconds * 1000);
   } catch (e) {
-    // Ignore cache errors
+    // Ignore cache errors — suggestions still work without the cache.
   }
 }
 
 /** Verify conversation membership */
 function verifyConversationAccess(conversationId, userId) {
-  if (!storeInstance) return false;
+  if (!storeInstance || !conversationId || !userId) return false;
   try {
-    const membership = storeInstance.findMembership.get(conversationId, userId);
-    return !!membership;
+    return storeInstance.canAccessConversation(conversationId, userId) === true;
   } catch (e) {
     return false;
   }
@@ -68,20 +54,18 @@ function verifyConversationAccess(conversationId, userId) {
 function getRecentMessages(conversationId, userId, limit = 5) {
   if (!storeInstance) return [];
   try {
-    const messages = storeInstance.history
-      .all(conversationId)
-      .filter(m => m.messageType !== 'system')
-      .map(m => ({
+    return storeInstance.listMessages(conversationId)
+      .filter((m) => m.messageType !== 'system')
+      .map((m) => ({
         id: m.id,
-        text: m.message,
+        text: m.text,
         userId: m.userId,
-        messageType: m.messageType,
+        messageType: m.messageType
       }))
-      .filter(m => m.userId !== userId)  // Other users' messages
-      .sort((a, b) => (b.at || '').localeCompare(a.at || ''))
+      // Only other participants' messages provide useful context.
+      .filter((m) => m.userId !== userId)
+      .sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')))
       .slice(0, limit);
-
-    return messages;
   } catch (e) {
     return [];
   }
@@ -91,12 +75,12 @@ function getRecentMessages(conversationId, userId, limit = 5) {
  * Generate predictive typing suggestions.
  * @param {string} conversationId - The conversation ID
  * @param {string} draftText - Current message draft
- * @param {Object} options - Options { tone?: string, limit?: number }
+ * @param {Object} options - Options { tone?: string, userId: string, model?: string }
  * @returns {Promise<Array<string>>} Up to 3 suggestions
  */
 async function generatePredictiveSuggestions(conversationId, draftText, options = {}) {
   const tone = options.tone || 'auto';
-  const userId = userIdCache;
+  const userId = options.userId;
 
   if (!userId || !conversationId) {
     return [];
@@ -137,12 +121,12 @@ async function generatePredictiveSuggestions(conversationId, draftText, options 
  * Generate smart replies.
  * @param {string} conversationId - The conversation ID
  * @param {string} incomingMessageText - The latest incoming message text
- * @param {Object} options - Options { tone?: string }
+ * @param {Object} options - Options { tone?: string, userId: string, model?: string }
  * @returns {Promise<Array<string>>} 2-3 suggestions
  */
 async function generateSmartReplies(conversationId, incomingMessageText, options = {}) {
   const tone = options.tone || 'auto';
-  const userId = userIdCache;
+  const userId = options.userId;
 
   if (!userId || !conversationId) {
     return [];
@@ -154,7 +138,7 @@ async function generateSmartReplies(conversationId, incomingMessageText, options
   }
 
   // Check cache - keyed by message content hash + conversation
-  const cacheKey = `smart replies:${userId}:${conversationId}:${incomingMessageText.hashCode()}:${tone}`;
+  const cacheKey = `smart-replies:${userId}:${conversationId}:${hashText(incomingMessageText)}:${tone}`;
   const cached = getCachedSuggestion(cacheKey);
   if (cached) {
     return cached;
@@ -180,33 +164,34 @@ async function generateSmartReplies(conversationId, incomingMessageText, options
 }
 
 /**
- * Helper: String hash code for cache key generation */
-String.prototype.hashCode = function () {
+ * Stable, dependency-free hash used for cache keys.
+ */
+function hashText(text) {
   let hash = 0;
-  for (let i = 0; i < this.length; i++) {
-    hash = hash * 31 + this.charCodeAt(i);
-    hash = hash % 1000000000; // Keep it reasonable
+  const value = String(text || '');
+  for (let i = 0; i < value.length; i++) {
+    hash = (hash * 31 + value.charCodeAt(i)) | 0;
   }
-  return hash;
-};
+  return String(hash);
+}
 
 /**
- * Health check - verify AI service is operational */
+ * Health check - verify AI service is operational
+ */
 async function healthCheck() {
-  if (!geminiService || !geminiService.initializeAI) {
+  if (!geminiService || typeof geminiService.getPredictiveSuggestions !== 'function') {
     return { status: 'uninitialized', aiAvailable: false };
   }
   return {
     status: 'ok',
-    aiAvailable: geminiService.initializeAI !== null,
+    aiAvailable: geminiService.isAvailable() === true
   };
 }
 
 module.exports = {
   setStore,
-  setUserId,
   generatePredictiveSuggestions,
   generateSmartReplies,
   healthCheck,
-  verifyConversationAccess,
+  verifyConversationAccess
 };

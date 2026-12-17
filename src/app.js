@@ -7,6 +7,8 @@ const pageRoutes = require('./routes/pages.routes');
 const { createAuthRouter } = require('./routes/auth.routes');
 const { createStore } = require('./db/store');
 const {createChatRouter}=require('./routes/chat.routes');
+const { createAiRouter } = require('./routes/ai.routes');
+const geminiService = require('./services/gemini.service');
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 
 function createApp(options = {}) {
@@ -20,6 +22,7 @@ function createApp(options = {}) {
     res.setHeader('Cache-Control', 'no-store');
     res.status(200).json({
       status: 'ok', service: 'group-chat-app', phase: 2,
+      releasePhase: 19,
       uptimeSeconds: Math.round(process.uptime()),
       timestamp: new Date().toISOString()
     });
@@ -28,8 +31,14 @@ function createApp(options = {}) {
   app.use(pageRoutes);
   app.use(createAuthRouter(store));
   app.use('/api/chat',createChatRouter(store));
+  app.use('/api/ai', createAiRouter(store));
   app.use(notFound);
   app.use(errorHandler);
+  // Initialize the Gemini client when an API key is configured. Without a key
+  // the AI endpoints stay mounted and simply return empty suggestion lists.
+  if (process.env.GEMINI_API_KEY) {
+    geminiService.initializeAI(process.env.GEMINI_API_KEY, process.env.GEMINI_MODEL || 'gemini-2.0-flash');
+  }
   return app;
 }
 module.exports = { createApp };

@@ -328,25 +328,52 @@ function registerChatHandlers(socket, store, broadcast, middleware) {
   });
 
   // Message delivered receipt
-  socket.on("message:delivered", (data) => {
-    const { messageId, conversationId } = data || {};
-    if (!messageId || !conversationId) return;
-    const msg = store.listMessages(conversationId).find(m => m.id === messageId);
-    if (msg) {
-      msg.delivered = true;
-      msg.deliveredAt = new Date().toISOString();
+  socket.on("message:delivered", (data, ack) => {
+    const reply = ackOf(ack);
+    const session = requireSession(socket, store);
+    if (!session) {
+      reply({ ok: false, code: 'UNAUTHENTICATED' });
+      return socket.disconnect(true);
     }
+    const { messageId, conversationId } = data || {};
+    if (!messageId || !conversationId) {
+      return reply({ ok: false, code: 'MISSING_PARAMS' });
+    }
+    if (!store.canAccessConversation(conversationId, session.user.id)) {
+      return reply({ ok: false, code: 'FORBIDDEN' });
+    }
+    const msg = store.listMessages(conversationId).find((m) => m.id === messageId);
+    if (!msg) {
+      return reply({ ok: false, code: 'MESSAGE_NOT_FOUND' });
+    }
+    msg.delivered = true;
+    msg.deliveredAt = new Date().toISOString();
+    reply({ ok: true, messageId, conversationId, delivered: true });
   });
 
   // Message read receipt
-  socket.on("message:read", (data) => {
-    const { messageId, conversationId } = data || {};
-    if (!messageId || !conversationId) return;
-    const msg = store.listMessages(conversationId).find(m => m.id === messageId);
-    if (msg) {
-      msg.read = true;
-      msg.readAt = new Date().toISOString();
+  socket.on("message:read", (data, ack) => {
+    const reply = ackOf(ack);
+    const session = requireSession(socket, store);
+    if (!session) {
+      reply({ ok: false, code: 'UNAUTHENTICATED' });
+      return socket.disconnect(true);
     }
+    const { messageId, conversationId } = data || {};
+    if (!messageId || !conversationId) {
+      return reply({ ok: false, code: 'MISSING_PARAMS' });
+    }
+    if (!store.canAccessConversation(conversationId, session.user.id)) {
+      return reply({ ok: false, code: 'FORBIDDEN' });
+    }
+    const msg = store.listMessages(conversationId).find((m) => m.id === messageId);
+    if (!msg) {
+      return reply({ ok: false, code: 'MESSAGE_NOT_FOUND' });
+    }
+    msg.read = true;
+    msg.readAt = new Date().toISOString();
+    msg.delivered = true;
+    reply({ ok: true, messageId, conversationId, read: true });
   });
 }
 

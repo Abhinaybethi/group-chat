@@ -28,6 +28,14 @@ function initializeAI(apiKey, model) {
 }
 
 /**
+ * Report whether the Gemini client is configured and ready.
+ * @returns {boolean}
+ */
+function isAvailable() {
+  return aiInstance !== null;
+}
+
+/**
  * Shutdown the AI client and release resources.
  */
 function shutdownAI() {
@@ -168,6 +176,22 @@ async function getSmartReplies(incomingMessage, conversationContext, tone = 'aut
 }
 
 /**
+ * Normalize the conversation context into plain text lines for the prompt.
+ * Accepts either raw strings or message objects.
+ */
+function contextToLines(conversationContext) {
+  if (!Array.isArray(conversationContext)) return [];
+  return conversationContext
+    .map((entry) => {
+      if (typeof entry === 'string') return entry;
+      if (entry && typeof entry.text === 'string') return entry.text;
+      return '';
+    })
+    .filter((line) => line.trim().length > 0)
+    .map((line) => line.replace(/[<>"'&]/g, '').replace(/\\/g, ''));
+}
+
+/**
  * Build the predictive typing prompt for Gemini.
  */
 function buildSuggestionPrompt(draftText, conversationContext, tone) {
@@ -182,9 +206,8 @@ function buildSuggestionPrompt(draftText, conversationContext, tone) {
   const toneInstruction = toneModifiers[tone] || toneModifiers.auto;
 
   // Build context summary - only include last 3 messages, non-attachment text
-  const contextSummary = conversationContext
+  const contextSummary = contextToLines(conversationContext)
     .slice(-3)
-    .map(msg => msg.replace(/[<>"'&]/g, '').replace(/\\/g, ''))
     .join('\n');
 
   return `Suggest 3 next-word or phrase continuations (maximum 6 words each) for the following message draft.
@@ -222,9 +245,8 @@ function buildSmartReplyPrompt(incomingMessage, conversationContext, tone) {
   const toneInstruction = toneModifiers[tone] || toneModifiers.auto;
 
   // Build context summary
-  const contextSummary = conversationContext
+  const contextSummary = contextToLines(conversationContext)
     .slice(-3)
-    .map(msg => msg.replace(/[<>"'&]/g, '').replace(/\\/g, ''))
     .join('\n');
 
   return `Provide 3 short response alternatives (maximum 15 words each) for the following incoming message.
@@ -282,6 +304,7 @@ function extractRepliesFromText(text) {
 module.exports = {
   initializeAI,
   shutdownAI,
+  isAvailable,
   getPredictiveSuggestions,
   getSmartReplies,
 };

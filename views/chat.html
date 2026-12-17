@@ -1,7 +1,7 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cove | Chats</title><link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/css/chat.css"><script src="/socket.io/socket.io.js" defer></script><script src="/js/chat-model.js" defer></script><script src="/js/chat.js" defer></script></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="Cove is a real-time messaging app for direct messages, private groups and public communities with multimedia sharing and Gemini-powered reply suggestions."><title>Cove | Chats</title><link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/css/chat.css"><script src="/socket.io/socket.io.js" defer></script><script src="/js/chat-model.js" defer></script><script src="/js/chat.js" defer></script></head>
 <body><main class="shell" id="shell">
-<aside class="sidebar" aria-label="Conversations"><header class="brand"><span class="logo">C</span><div><strong>Cove</strong><small>YOUR SPACE TO CONNECT</small></div><a href="/account" class="profile" id="profile" aria-label="Your account">Me</a><a href="/settings" class="profile" aria-label="Settings">⚙️</a></header>
+<aside class="sidebar" aria-label="Conversations"><header class="brand"><span class="logo">C</span><div><strong>Cove</strong><small>YOUR SPACE TO CONNECT</small></div><a href="/account" class="profile" id="profile" aria-label="Me — your account">Me</a><a href="/settings" class="profile" id="settings" aria-label="Settings">⚙️</a></header>
 <section class="sidebar-body"><h1>Chats</h1>
 <label class="sr" for="search">Search conversations</label><input id="search" type="search" placeholder="Search conversations">
 <p class="section-label">DIRECT MESSAGES</p>
@@ -17,8 +17,35 @@
 <p class="section-label">PRIVATE GROUPS</p><nav id="groups" aria-label="Groups"></nav><p id="groups-empty" class="subtle">No groups yet.</p>
 <button id="create-group" class="create-group" type="button" aria-label="Create new group">New group</button>
 <p class="section-label">PUBLIC COMMUNITIES</p><nav id="communities" aria-label="Communities"></nav><p id="communities-empty" class="subtle">No communities yet.</p>
+<button id="create-community" class="create-group" type="button" aria-label="Create new community">New community</button>
 <p class="section-label">PUBLIC CONVERSATIONS</p><nav id="conversations" aria-label="Public chat list"></nav><p id="empty" hidden>No conversations found.</p></section><footer class="side-footer">Shared rooms · Private messages</footer></aside>
-<section class="chat" aria-label="Active conversation"><header class="chat-header"><button id="back" class="back" type="button" aria-label="Back to conversations">←</button><span class="avatar" id="avatar"></span><div class="heading"><h2 id="chat-name"></h2><small id="chat-kind">Public conversation</small></div><span class="connection" id="connection" data-state="connecting" role="status" aria-label="Connection: Connecting">Connecting</span><span class="preview" id="chat-badge">PUBLIC</span><span class="typing-indicator" id="typing-indicator" hidden><span class="typing-avatar">👤</span><span class="typing-text">is typing…</span></span></header>
+<section class="chat" aria-label="Active conversation"><header class="chat-header"><button id="back" class="back" type="button" aria-label="Back to conversations">←</button><span class="avatar" id="avatar"></span><div class="heading"><h2 id="chat-name"></h2><small id="chat-kind">Public conversation</small></div><span class="connection" id="connection" data-state="connecting" role="status" aria-label="Connection: Connecting">Connecting</span><span class="preview" id="chat-badge">PUBLIC</span><span class="typing-indicator" id="typing-indicator" hidden><span class="typing-avatar" aria-hidden="true">✍️</span><span class="typing-text">is typing…</span></span><div class="header-actions"><button id="search-messages-btn" class="icon-btn" type="button" aria-label="Search messages" aria-pressed="false" title="Search messages">🔍</button><button id="info-btn" class="icon-btn" type="button" aria-label="Conversation information" aria-pressed="false" title="Conversation information">ℹ️</button></div></header>
+<div class="message-search" id="message-search" hidden><label class="sr" for="message-search-input">Search messages in this conversation</label><input id="message-search-input" type="search" placeholder="Search in this conversation" autocomplete="off"><ul class="message-search-results" id="message-search-results"></ul></div>
+<div class="info-panel" id="info-panel" hidden><h3 id="info-name"></h3><p class="info-kind" id="info-kind"></p><ul id="info-members"></ul><div class="info-actions"><button id="info-rename" type="button">Rename group</button><button id="info-leave" type="button" class="danger">Leave group</button></div></div>
 <div class="timeline" id="timeline" role="log" aria-label="Messages" aria-live="polite" tabindex="0"></div><div class="jump-wrap"><button id="jump" hidden type="button">↓ Latest messages</button></div>
-<footer class="composer"><form id="compose"><label class="sr" for="message">Message</label><textarea id="message" rows="1" maxlength="2000" placeholder="Write a message…" required></textarea><button id="send" type="submit" disabled aria-label="Send message">Send <span aria-hidden="true">➤</span></button><button id="attach" class="attach-button" type="button" aria-label="Attach files" aria-haspopup="menu" aria-label="Attachment menu">+</button></form><div class="ai-bar" id="ai-suggestions-bar" role="status" aria-live="polite" hidden></div><p id="chat-status" role="status" aria-live="polite"></p><small>Enter to send · Shift + Enter for a new line</small></footer></section>
-</main></body></html>
+<footer class="composer"><form id="compose"><label class="sr" for="message">Message</label><textarea id="message" rows="1" maxlength="2000" placeholder="Write a message…" required></textarea><button id="emoji" class="emoji-button" type="button" aria-label="Insert emoji" aria-haspopup="dialog" title="Emoji">☺</button><button id="attach" class="attach-button" type="button" aria-label="Attachment menu" aria-haspopup="menu" title="Attach files">+</button><button id="send" type="submit" disabled aria-label="Send message">Send <span aria-hidden="true">➤</span></button></form><div class="ai-smart-replies-box" id="ai-smart-replies" role="group" aria-label="Smart reply suggestions" hidden></div><div class="ai-suggestions-box" id="ai-suggestions" role="group" aria-label="AI typing suggestions" hidden></div><p id="chat-status" role="status" aria-live="polite"></p><small>Enter to send · Shift + Enter for a new line</small></footer></section>
+</main>
+<div class="modal-backdrop" id="group-modal" hidden>
+<div class="modal" role="dialog" aria-modal="true" aria-labelledby="group-modal-title">
+  <header class="modal-header"><h2 id="group-modal-title">New private group</h2><button id="group-modal-close" class="icon-btn" type="button" aria-label="Close dialog">✕</button></header>
+  <div class="modal-body">
+    <label class="modal-label" for="group-name">Group name</label>
+    <input id="group-name" type="text" maxlength="80" placeholder="e.g. Design Crew" autocomplete="off">
+    <div id="group-members-section">
+      <label class="modal-label" for="group-member-search">Add members by email</label>
+      <form id="group-member-form" class="user-search" novalidate>
+        <label class="sr" for="group-member-email">Member email address</label>
+        <input id="group-member-email" type="email" placeholder="name@example.com" autocomplete="off">
+        <button id="group-member-add" type="submit">Add</button>
+      </form>
+      <p id="group-member-status" class="subtle" role="status" aria-live="polite"></p>
+      <ul id="group-member-list" class="group-member-list" aria-label="Selected members"></ul>
+    </div>
+  </div>
+  <footer class="modal-footer">
+    <button id="group-modal-cancel" class="btn-cancel" type="button">Cancel</button>
+    <button id="group-modal-create" class="btn-submit" type="button">Create group</button>
+  </footer>
+</div>
+</div>
+</body></html>

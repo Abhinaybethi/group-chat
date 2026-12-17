@@ -94,6 +94,21 @@ function createAuthRouter(store) {
     if (!session) return res.status(401).json({ ok: false, code: 'UNAUTHENTICATED' });
     return res.status(200).json({ ok: true, authenticated: true, user: session.user });
   });
+
+  // PATCH /api/auth/profile - Update the signed-in user's display name.
+  router.patch('/api/auth/profile', (req, res) => {
+    const session = currentSession(req, store);
+    if (!session) return res.status(401).json({ ok: false, code: 'UNAUTHENTICATED' });
+    if (!req.is('application/json')) return res.status(415).json({ ok: false, code: 'JSON_REQUIRED' });
+    const fullName = typeof req.body?.fullName === 'string' ? req.body.fullName.trim() : '';
+    if (!fullName || fullName.length > 80) {
+      return res.status(422).json({ ok: false, code: 'INVALID_DISPLAY_NAME', message: 'Display name must be 1-80 characters.' });
+    }
+    const updated = store.updateDisplayName(session.user.id, fullName);
+    if (!updated) return res.status(404).json({ ok: false, code: 'USER_NOT_FOUND' });
+    return res.json({ ok: true, user: updated });
+  });
+
   router.post('/api/auth/logout', (req, res) => {
     const tokenHash = endSession(req, res, store);
     // Drop any live socket that was authenticated with this revoked session.

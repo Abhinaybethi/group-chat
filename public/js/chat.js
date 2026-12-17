@@ -17,6 +17,24 @@
   const input = $('message');
   const send = $('send');
 
+  // Allowed upload MIME types, mirrored from the server-side Multer filter.
+  const ALLOWED_MIME_TYPES = {
+    image: ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/svg+xml'],
+    video: ['video/mp4', 'video/quicktime', 'video/x-msvideo', 'video/3gpp'],
+    audio: ['audio/mpeg', 'audio/wav', 'audio/ogg', 'audio/flac'],
+    document: [
+      'application/pdf',
+      'application/msword',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'application/vnd.ms-excel',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'application/vnd.ms-powerpoint',
+      'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      'text/plain',
+      'text/csv'
+    ]
+  };
+
   const clock = (at) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   function node(tag, cls, value) {
     const e = document.createElement(tag);
@@ -36,8 +54,20 @@
   function status(text) { $('chat-status').textContent = text || ''; }
   function escId(value) { return encodeURIComponent(value); }
   function isDirect(chat) { return chat && chat.type === 'direct'; }
-  function chatKind(chat) { return isDirect(chat) ? 'Direct message' : 'Public conversation'; }
-  function chatBadge(chat) { return isDirect(chat) ? 'DIRECT' : 'PUBLIC'; }
+  function chatKind(chat) {
+    if (!chat) return 'Public conversation';
+    if (chat.type === 'direct') return 'Direct message';
+    if (chat.type === 'group') return 'Private group';
+    if (chat.type === 'community') return 'Public community';
+    return 'Public conversation';
+  }
+  function chatBadge(chat) {
+    if (!chat) return 'PUBLIC';
+    if (chat.type === 'direct') return 'DIRECT';
+    if (chat.type === 'group') return 'GROUP';
+    if (chat.type === 'community') return 'COMMUNITY';
+    return 'PUBLIC';
+  }
   function initials(name) {
     const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
     return (parts[0] ? parts[0][0] : '?') + (parts[1] ? parts[1][0] : '');
@@ -49,6 +79,8 @@
       type: c.type || 'public',
       participant: c.participant || null,
       initials: initials(c.name),
+      memberCount: typeof c.memberCount === 'number' ? c.memberCount : 0,
+      isAdmin: c.isAdmin === true,
       messages: [],
       unread: 0,
       joined: false
@@ -61,6 +93,8 @@
       existing.type = c.type || existing.type || 'public';
       existing.participant = c.participant || existing.participant || null;
       existing.initials = initials(c.name);
+      if (typeof c.memberCount === 'number') existing.memberCount = c.memberCount;
+      if (typeof c.isAdmin === 'boolean') existing.isAdmin = c.isAdmin;
       return existing;
     }
     existing = normalizeConversation(c);
@@ -70,8 +104,8 @@
 
   function sortChats() {
     chats.sort((a, b) => {
-      const aLast = a.messages.length ? a.messages[a.messages.length - 1].at : '';
-      const bLast = b.messages.length ? b.messages[b.messages.length - 1].at : '';
+      const aLast = a.messages.length ? String(a.messages[a.messages.length - 1].at || '') : '';
+      const bLast = b.messages.length ? String(b.messages[b.messages.length - 1].at || '') : '';
       if (aLast !== bLast) return bLast.localeCompare(aLast);
       if (a.type !== b.type) return a.type === 'direct' ? -1 : 1;
       return a.name.localeCompare(b.name);
@@ -85,7 +119,7 @@
     b.setAttribute('aria-current', String(c === active));
     const last = c.messages[c.messages.length - 1];
     const info = node('span', 'info');
-    const preview = last ? (last.pending ? 'Sending…' : last.failed ? 'Failed to send' : last.text) : (isDirect(c) ? 'Start a private conversation' : 'No messages');
+    const preview = last ? (last.pending ? 'Sending…' : last.failed ? 'Failed to send' : (last.attachment ? '📎 ' + (last.attachment.originalFilename || 'Attachment') : last.text)) : (isDirect(c) ? 'Start a private conversation' : 'No messages');
     info.append(node('strong', '', c.name), node('small', '', preview));
     const meta = node('span', 'meta');
     meta.append(node('time', '', last ? clock(last.at) : ''));
@@ -96,9 +130,17 @@
   }
 
   function list() {
+    const query = String($('search').value || '').trim().toLowerCase();
     const matches = M.filterChats(chats, $('search').value);
-    const publicMatches = matches.filter((c) => !isDirect(c));
-    const directMatches = chats.filter((c) => isDirect(c)).filter((c) => c.name.toLowerCase().includes(String($('search').value || '').trim().toLowerCase()));
+    // Each conversation appears in exactly one section:
+    //   direct  -> DIRECT MESSAGES
+    //   group   -> PRIVATE GROUPS
+    //   community -> PUBLIC COMMUNITIES
+    //   public  -> PUBLIC CONVERSATIONS
+    const publicMatches = matches.filter((c) => c.type === 'public');
+    const directMatches = chats.filter((c) => isDirect(c)).filter((c) => c.name.toLowerCase().includes(query));
+    const groupMatches = chats.filter((c) => c.type === 'group').filter((c) => c.name.toLowerCase().includes(query));
+    const communityMatches = chats.filter((c) => c.type === 'community').filter((c) => c.name.toLowerCase().includes(query));
 
     const publicList = $('conversations');
     publicList.replaceChildren();
@@ -110,25 +152,15 @@
     directMatches.forEach((c) => directList.append(conversationButton(c)));
     $('direct-empty').hidden = directMatches.length > 0;
 
-    const groupMatches = chats.filter((c) => c.type === 'group');
     const groupList = $('groups');
     groupList.replaceChildren();
-    if (groupMatches.length > 0) {
-      groupMatches.forEach((c) => groupList.append(groupButton(c)));
-      $('groups-empty').hidden = true;
-    } else {
-      $('groups-empty').hidden = false;
-    }
+    groupMatches.forEach((c) => groupList.append(groupButton(c)));
+    $('groups-empty').hidden = groupMatches.length > 0;
 
-    const communityMatches = chats.filter((c) => c.type === 'public' && c.name !== 'public');
     const communityList = $('communities');
     communityList.replaceChildren();
-    if (communityMatches.length > 0) {
-      communityMatches.forEach((c) => communityList.append(conversationButton(c)));
-      $('communities-empty').hidden = false;
-    } else {
-      $('communities-empty').hidden = true;
-    }
+    communityMatches.forEach((c) => communityList.append(conversationButton(c)));
+    $('communities-empty').hidden = communityMatches.length > 0;
   }
 
   function groupButton(c) {
@@ -138,41 +170,180 @@
     b.setAttribute('aria-current', String(c === active));
     const last = c.messages[c.messages.length - 1];
     const info = node('span', 'info');
-    const preview = last ? (last.pending ? 'Sending…' : last.failed ? 'Failed to send' : last.text) : 'Start group conversation';
+    const preview = last ? (last.pending ? 'Sending…' : last.failed ? 'Failed to send' : (last.attachment ? '📎 ' + (last.attachment.originalFilename || 'Attachment') : last.text)) : 'Start group conversation';
     info.append(node('strong', '', c.name), node('small', '', preview));
     const meta = node('span', 'meta');
     meta.append(node('time', '', last ? clock(last.at) : ''));
     if (c.unread > 0 && c !== active) meta.append(node('span', 'unread', String(c.unread)));
-    // Show member count
-    const memberCount = c.participant ? 2 : 0;
     const members = node('span', 'members');
-    members.append(node('text', '', `${memberCount} members`));
+    const count = typeof c.memberCount === 'number' ? c.memberCount : 0;
+    members.textContent = count === 1 ? '1 member' : count + ' members';
     b.append(node('span', 'avatar', c.initials), info, meta, members);
     b.addEventListener('click', () => selectConversation(c.id, true));
     return b;
   }
 
-  async function createGroup() {
-    const name = prompt('Enter group name:');
-    if (!name || name.trim().length === 0) return;
-    status('Creating group…');
+  // ---------------------------------------------------------------------------
+  // Group creation modal
+  // ---------------------------------------------------------------------------
+  const groupMembers = new Map(); // userId -> { id, fullName, email }
+  let groupModalToken = 0;
+  let lastFocusedBeforeModal = null;
+  let groupModalMode = 'group'; // 'group' | 'community'
+
+  function openGroupModal(mode) {
+    groupModalMode = mode === 'community' ? 'community' : 'group';
+    lastFocusedBeforeModal = document.activeElement;
+    groupMembers.clear();
+    $('group-name').value = '';
+    $('group-member-email').value = '';
+    $('group-member-status').textContent = '';
+    const isCommunity = groupModalMode === 'community';
+    $('group-modal-title').textContent = isCommunity ? 'New public community' : 'New private group';
+    $('group-modal-create').textContent = isCommunity ? 'Create community' : 'Create group';
+    $('group-name').placeholder = isCommunity ? 'e.g. Book Club' : 'e.g. Design Crew';
+    $('group-members-section').hidden = isCommunity;
+    renderGroupMembers();
+    const modal = $('group-modal');
+    modal.hidden = false;
+    $('group-name').focus();
+    document.addEventListener('keydown', onGroupModalKeydown);
+  }
+
+  function closeGroupModal() {
+    const modal = $('group-modal');
+    if (!modal || modal.hidden) return;
+    modal.hidden = true;
+    groupMembers.clear();
+    renderGroupMembers();
+    document.removeEventListener('keydown', onGroupModalKeydown);
+    if (lastFocusedBeforeModal && typeof lastFocusedBeforeModal.focus === 'function') {
+      lastFocusedBeforeModal.focus();
+    }
+  }
+
+  function onGroupModalKeydown(event) {
+    if (event.key === 'Escape') { closeGroupModal(); return; }
+    if (event.key !== 'Tab') return;
+    // Keep keyboard focus inside the dialog while it is open.
+    const focusable = $('group-modal').querySelectorAll('button, input, [href], select, textarea');
+    if (!focusable.length) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+
+  function renderGroupMembers() {
+    const list = $('group-member-list');
+    list.replaceChildren();
+    if (!groupMembers.size) {
+      list.append(node('li', 'subtle', 'No members added yet.'));
+      return;
+    }
+    for (const member of groupMembers.values()) {
+      const li = node('li', 'group-member');
+      li.append(node('span', 'group-member-name', member.fullName));
+      li.append(node('span', 'group-member-email', member.email));
+      const remove = node('button', 'group-member-remove', '✕');
+      remove.type = 'button';
+      remove.setAttribute('aria-label', 'Remove ' + member.fullName);
+      remove.addEventListener('click', () => {
+        groupMembers.delete(member.id);
+        renderGroupMembers();
+      });
+      li.append(remove);
+      list.append(li);
+    }
+  }
+
+  async function lookupGroupMember(email) {
+    const token = ++groupModalToken;
+    const status = $('group-member-status');
+    if (!email) { status.textContent = 'Enter an email address.'; return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { status.textContent = 'Enter a valid email address.'; return; }
+    status.textContent = 'Looking up user…';
+    $('group-member-add').disabled = true;
     try {
-      const data = await api('/api/chat/conversations/group', {
+      const data = await api('/api/chat/users?email=' + encodeURIComponent(email));
+      if (token !== groupModalToken) return;
+      const found = data && data.user;
+      if (!found) { status.textContent = 'No user found with that email address.'; return; }
+      if (groupMembers.has(found.id)) { status.textContent = found.fullName + ' is already a member.'; return; }
+      groupMembers.set(found.id, { id: found.id, fullName: found.fullName, email: found.email });
+      $('group-member-email').value = '';
+      status.textContent = found.fullName + ' added.';
+      renderGroupMembers();
+    } catch (err) {
+      if (token !== groupModalToken) return;
+      if (err && err.status === 404) status.textContent = 'No user found with that email address.';
+      else if (err && err.status === 400) status.textContent = 'You cannot add yourself.';
+      else if (err && err.status === 429) status.textContent = 'Too many lookups. Please wait a moment.';
+      else status.textContent = 'Could not look up that user.';
+    } finally {
+      if (token === groupModalToken) $('group-member-add').disabled = false;
+    }
+  }
+
+  $('group-member-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    lookupGroupMember($('group-member-email').value.trim().toLowerCase());
+  });
+
+  $('group-modal-close').addEventListener('click', closeGroupModal);
+  $('group-modal-cancel').addEventListener('click', closeGroupModal);
+  $('group-modal').addEventListener('click', (e) => {
+    if (e.target === $('group-modal')) closeGroupModal();
+  });
+
+  $('group-modal-create').addEventListener('click', async () => {
+    const name = $('group-name').value.trim();
+    if (!name) {
+      $('group-name').focus();
+      showToast(groupModalMode === 'community' ? 'Enter a name for the community.' : 'Enter a name for the group.', 'error');
+      return;
+    }
+    const members = Array.from(groupMembers.keys());
+    $('group-modal-create').disabled = true;
+    status(groupModalMode === 'community' ? 'Creating community…' : 'Creating group…');
+    try {
+      const isCommunity = groupModalMode === 'community';
+      const endpoint = isCommunity ? '/api/chat/conversations/community' : '/api/chat/conversations/group';
+      const payload = isCommunity ? { name } : { groupName: name, members };
+      const data = await api(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name })
+        body: JSON.stringify(payload)
       });
-      showSearchResult(null);
-      const conv = upsertConversation(data.conversation);
+      closeGroupModal();
+      const conv = upsertConversation(data.conversation || data.group || data.community);
       sortChats();
       list();
       await selectConversation(conv.id, true);
       await load(conv);
-      status('Group created');
+      status(isCommunity ? 'Community created' : 'Group created');
+      showToast(isCommunity ? 'Community created.' : 'Group created.', 'success');
     } catch (e) {
-      status('Could not create group. Try again.');
-      console.error(e);
+      if (e && e.status === 422) showToast('That name is not valid.', 'error');
+      else if (e && e.status === 429) showToast('Too many requests. Please wait a moment.', 'error');
+      else showToast(groupModalMode === 'community' ? 'Could not create community. Try again.' : 'Could not create group. Try again.', 'error');
+      status('Could not create conversation. Try again.');
+    } finally {
+      $('group-modal-create').disabled = false;
     }
+  });
+
+  async function createGroup() {
+    openGroupModal('group');
+  }
+
+  async function createCommunity() {
+    openGroupModal('community');
   }
 
   function render(follow) {
@@ -193,13 +364,22 @@
       const d = new Date(m.at).toLocaleDateString([], { dateStyle: 'medium' });
       if (d !== day) { timeline.append(node('div', 'date', d)); day = d; }
       const row = node('div', 'message-row' + (m.out ? ' out' : ''));
+      row.dataset.messageId = m.id;
       const bubble = node('div', 'bubble' + (m.pending ? ' pending' : '') + (m.failed ? ' failed' : ''));
       if (!m.out) bubble.append(node('span', 'sender', m.sender));
       const t = node('time', '', clock(m.at));
       t.dateTime = m.at;
-      bubble.append(node('p', '', m.text), t);
+      // Media attachments are rendered from the authorized signed URL.
+      if (m.attachment) bubble.append(renderAttachment(active, m));
+      if (m.text && !m.attachment) bubble.append(node('p', '', m.text));
+      if (m.attachment && m.text && m.text.startsWith('(media:')) {
+        bubble.append(node('p', 'attachment-caption', m.text));
+      }
+      bubble.append(t);
       if (m.out && (m.pending || m.failed)) {
         bubble.append(node('span', 'msg-state' + (m.failed ? ' failed' : ''), m.failed ? 'Not delivered' : 'Sending…'));
+      } else if (m.out && m.delivered) {
+        bubble.append(node('span', 'msg-state', m.read ? 'Read' : 'Delivered'));
       }
       if (m.out && m.failed) {
         const retry = node('button', 'retry', 'Retry');
@@ -220,6 +400,119 @@
     input.style.height = Math.min(input.scrollHeight, 120) + 'px';
     const hasText = !!input.value.trim();
     send.disabled = !active || !user || !hasText || !active.joined;
+  }
+
+  // Render an attachment from its authorized signed URL. Expired URLs are
+  // refreshed on demand through the backend.
+  function renderAttachment(chat, message) {
+    const wrap = node('div', 'attachment');
+    const attachment = message.attachment || {};
+    const type = attachment.messageType || message.messageType || 'document';
+    const filename = attachment.originalFilename || 'Attachment';
+
+    const placeholder = node('div', 'attachment-loading', 'Loading attachment…');
+    wrap.append(placeholder);
+
+    const applyUrl = (url) => {
+      placeholder.remove();
+      wrap.replaceChildren();
+      if (type === 'image') {
+        const img = node('img', 'attachment-image');
+        img.alt = filename;
+        // The image must load eagerly: a lazy-loaded <img> with no intrinsic
+        // dimensions (no width/height attributes) has a zero-size box, and
+        // Chrome then defers the fetch forever, so the attachment never
+        // appears after a reload.
+        img.loading = 'eager';
+        img.decoding = 'async';
+        img.addEventListener('click', () => openMediaLightbox(url, filename));
+        img.addEventListener('error', () => {
+          wrap.replaceChildren(node('p', 'attachment-error', 'Image unavailable'));
+        });
+        img.src = url;
+        wrap.append(img);
+      } else if (type === 'video') {
+        const video = node('video', 'attachment-video');
+        video.controls = true;
+        video.preload = 'metadata';
+        const source = node('source');
+        source.src = url;
+        source.type = attachment.mimeType || 'video/mp4';
+        video.append(source);
+        video.addEventListener('error', () => {
+          wrap.replaceChildren(node('p', 'attachment-error', 'Video unavailable'));
+        });
+        wrap.append(video);
+      } else if (type === 'audio') {
+        const audio = node('audio', 'attachment-audio');
+        audio.controls = true;
+        audio.preload = 'metadata';
+        const source = node('source');
+        source.src = url;
+        source.type = attachment.mimeType || 'audio/mpeg';
+        audio.append(source);
+        wrap.append(audio);
+      } else {
+        const link = node('a', 'attachment-document');
+        link.href = url;
+        link.download = filename;
+        link.rel = 'noopener';
+        const icon = node('span', 'attachment-icon', '📄');
+        const meta = node('span', 'attachment-meta');
+        meta.append(node('strong', '', filename), node('small', '', formatBytes(attachment.fileSize || 0)));
+        link.append(icon, meta, node('span', 'attachment-download', '⬇'));
+        wrap.append(link);
+      }
+    };
+
+    if (message.signedUrl) {
+      applyUrl(message.signedUrl);
+    } else {
+      refreshSignedUrl(chat, message).then((url) => {
+        if (url) applyUrl(url);
+        else { placeholder.textContent = 'Attachment unavailable'; placeholder.className = 'attachment-error'; }
+      }).catch(() => {
+        placeholder.textContent = 'Attachment unavailable';
+        placeholder.className = 'attachment-error';
+      });
+    }
+    return wrap;
+  }
+
+  // Ask the backend for a fresh signed URL for one attachment.
+  async function refreshSignedUrl(chat, message) {
+    if (!chat || !message || !message.id) return null;
+    const data = await api('/api/chat/conversations/' + escId(chat.id) + '/media/' + escId(message.id) + '/url');
+    if (data && data.signedUrl) {
+      message.signedUrl = data.signedUrl;
+      return data.signedUrl;
+    }
+    return null;
+  }
+
+  // Expandable image preview.
+  function openMediaLightbox(url, filename) {
+    const existing = document.getElementById('media-lightbox');
+    if (existing) existing.remove();
+    const box = node('div', 'media-lightbox');
+    box.id = 'media-lightbox';
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-modal', 'true');
+    box.setAttribute('aria-label', 'Image preview: ' + filename);
+    const img = node('img', 'media-lightbox-image');
+    img.alt = filename;
+    img.src = url;
+    const close = node('button', 'media-lightbox-close', '✕');
+    close.type = 'button';
+    close.setAttribute('aria-label', 'Close preview');
+    const closeBox = () => { box.remove(); document.removeEventListener('keydown', onKey); };
+    const onKey = (e) => { if (e.key === 'Escape') closeBox(); };
+    close.addEventListener('click', closeBox);
+    box.addEventListener('click', (e) => { if (e.target === box) closeBox(); });
+    document.addEventListener('keydown', onKey);
+    box.append(img, close);
+    document.body.append(box);
+    close.focus();
   }
 
   async function api(path, options) {
@@ -300,6 +593,10 @@
 
   async function liveMessage(d) {
     if (!d || (d.type !== 'message.created' && d.type !== 'new_message') || !d.conversationId || !d.message) return;
+    // Only persisted messages belong in the timeline. Presence and typing
+    // notifications arrive on their own event names, but guard anyway so a
+    // malformed payload can never become a broken message row.
+    if (typeof d.message.id !== 'string' || typeof d.message.at !== 'string') return;
     let chat = chats.find((x) => x.id === d.conversationId);
     if (!chat) chat = await ensureConversation(d.conversationId);
     if (!chat) return;
@@ -308,8 +605,29 @@
     if (!result.changed) return;
     sortMessages(chat);
     sortChats();
-    if (active === chat) render(stick);
-    else list();
+    if (active === chat) {
+      render(stick);
+      // The message is on screen: acknowledge delivery and, when the user has
+      // read receipts enabled, mark it as read.
+      acknowledgeMessage(chat, d.message, { delivered: true, read: allowReadReceipts });
+    } else {
+      list();
+    }
+  }
+
+  // Send delivery/read receipts for a message the user can see.
+  function acknowledgeMessage(chat, message, options) {
+    if (!chat || !message || !message.id) return;
+    if (!user || message.userId === user.id) return;
+    if (!socket || !socket.connected) return;
+    if (options && options.delivered) {
+      socket.emit('message:delivered', { messageId: message.id, conversationId: chat.id });
+      message.delivered = true;
+    }
+    if (options && options.read) {
+      socket.emit('message:read', { messageId: message.id, conversationId: chat.id });
+      message.read = true;
+    }
   }
 
   function resync() {
@@ -382,8 +700,20 @@
     render(true);
     resize();
     await load(chat);
+    // Opening a conversation marks the messages in it as read.
+    markConversationRead(chat);
     if (socket && socket.connected) await joinActiveRoom(chat);
     else { status('Connecting…'); resize(); }
+  }
+
+  // Acknowledge every inbound message in a conversation the user has open.
+  function markConversationRead(chat) {
+    if (!chat || !allowReadReceipts) return;
+    chat.messages.forEach((message) => {
+      if (!message.out && !message.pending && !message.failed) {
+        acknowledgeMessage(chat, message, { delivered: true, read: true });
+      }
+    });
   }
 
   // Global token variable - set after auth response
@@ -395,12 +725,26 @@
   }
 
   // Presence state
-  let presenceState = new Map();  // conversationId -> Set of userIds currently typing
-  const onlineUsers = new Set();  // Set of userIds currently online
-  const userLastSeen = new Map();  // userId -> timestamp
-
-  // Track typing timeout per conversation
+  const onlineUsers = new Set();   // userIds with at least one live socket
+  const typingUsers = new Map();   // conversationId -> Set(userId)
   const typingTimeouts = new Map();
+  let lastTypingEmit = 0;
+  let typingStopTimer = null;
+
+  // Emit a rate-limited typing:started event for the active conversation.
+  function notifyTyping() {
+    if (!socket || !socket.connected || !active || !active.joined) return;
+    const now = Date.now();
+    if (now - lastTypingEmit < 1200) return;
+    lastTypingEmit = now;
+    socket.emit('typing:started', { conversationId: active.id });
+    if (typingStopTimer) clearTimeout(typingStopTimer);
+    typingStopTimer = setTimeout(() => {
+      if (socket && socket.connected && active) {
+        socket.emit('typing:stopped', { conversationId: active.id });
+      }
+    }, 2500);
+  }
 
   // Connect live with presence
   async function connectLive() {
@@ -442,6 +786,10 @@
     // Support both event names through the same ingestion path.
     socket.on('message.created', liveMessage);
     socket.on('new_message', liveMessage);
+    // Presence and typing indicators.
+    socket.on('presence:update', onPresenceUpdate);
+    socket.on('typing:started', onTypingStarted);
+    socket.on('typing:stopped', onTypingStopped);
   }
 
   function makeClientMessageId() {
@@ -505,10 +853,61 @@
   }
 
   $('create-group').addEventListener('click', createGroup);
+  $('create-community').addEventListener('click', createCommunity);
 
   $('settings').addEventListener('click', () => {
     window.location.href = '/settings';
   });
+
+  // Drag-and-drop upload onto the composer.
+  const composer = $('compose');
+  ['dragenter', 'dragover'].forEach((evt) => {
+    composer.addEventListener(evt, (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      composer.classList.add('drag-over');
+    });
+  });
+  ['dragleave', 'drop'].forEach((evt) => {
+    composer.addEventListener(evt, (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (evt === 'dragleave' && composer.contains(e.relatedTarget)) return;
+      composer.classList.remove('drag-over');
+    });
+  });
+  composer.addEventListener('drop', (e) => {
+    const dt = e.dataTransfer;
+    if (!dt || !dt.files || !dt.files.length) return;
+    const file = dt.files[0];
+    const kind = detectAttachmentKind(file);
+    if (!kind) { showToast('That file type is not supported.', 'error'); return; }
+    handleFileSelect(file, kind);
+  });
+
+  // Clipboard image paste.
+  input.addEventListener('paste', (e) => {
+    const dt = e.clipboardData;
+    if (!dt || !dt.items) return;
+    for (const item of dt.items) {
+      if (item.kind === 'file' && item.type.indexOf('image/') === 0) {
+        const file = item.getAsFile();
+        if (!file) continue;
+        e.preventDefault();
+        handleFileSelect(file, 'image');
+        return;
+      }
+    }
+  });
+
+  // Map a file to its attachment category.
+  function detectAttachmentKind(file) {
+    if (!file) return null;
+    for (const [kind, list] of Object.entries(ALLOWED_MIME_TYPES)) {
+      if (list.includes(file.type)) return kind;
+    }
+    return null;
+  }
 
   // Attachment menu state
   let attachmentMenuOpen = false;
@@ -561,20 +960,18 @@
 
   function handleAttachmentType(type) {
     closeAttachmentMenu();
-    const allowedTypes = {
-      image: ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/svg+xml'],
-      video: ['video/mp4', 'video/quicktime', 'video/x-msvideo', 'video/3gpp'],
-      audio: ['audio/mpeg', 'audio/wav', 'audio/ogg', 'audio/flac'],
-      document: ['application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/vnd.ms-powerpoint']
-    };
-    const input = createElement('input', 'attachment-input');
-    input.type = 'file';
-    input.multiple = false;
-    input.accept = allowedTypes[type] || '';
-    input.style.display = 'none';
-    $('compose').appendChild(input);
-    input.click();
-    input.addEventListener('change', () => handleFileSelect(input.files[0], type), { once: true });
+    const allowedTypes = ALLOWED_MIME_TYPES[type] || [];
+    const fileInput = createElement('input', 'attachment-input');
+    fileInput.type = 'file';
+    fileInput.multiple = false;
+    fileInput.accept = allowedTypes.join(',');
+    $('compose').append(fileInput);
+    fileInput.click();
+    fileInput.addEventListener('change', () => {
+      const file = fileInput.files && fileInput.files[0];
+      fileInput.remove();
+      handleFileSelect(file, type);
+    }, { once: true });
   }
 
   async function handleFileSelect(file, type) {
@@ -582,127 +979,177 @@
     // Validate file size (25MB max)
     const maxSize = 25 * 1024 * 1024;
     if (file.size > maxSize) {
-      showToast('File too large. Maximum size is 25MB.');
+      showToast('File too large. The maximum size is 25MB.', 'error');
       return closeAttachmentMenu();
     }
     // Validate MIME type
-    const allowedMimeTypes = {
-      image: ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/svg+xml'],
-      video: ['video/mp4', 'video/quicktime', 'video/x-msvideo', 'video/3gpp'],
-      audio: ['audio/mpeg', 'audio/wav', 'audio/ogg', 'audio/flac'],
-      document: ['application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/vnd.ms-powerpoint']
-    };
-    const allowed = allowedMimeTypes[type] || [];
-    if (!allowed.includes(file.type) && allowed.length > 0) {
-      showToast(`Invalid file type. Allowed: ${allowed.join(', ')}`);
+    const allowed = ALLOWED_MIME_TYPES[type] || [];
+    if (!allowed.includes(file.type)) {
+      showToast('Unsupported file type: ' + (file.type || 'unknown'), 'error');
       return closeAttachmentMenu();
     }
-    // Show preview and upload
+    // Show preview, then upload with real progress.
     showAttachmentPreview(file, type);
-    await uploadFile(file, type);
+    await runUpload(file, type);
   }
 
+  // Perform the upload, wire progress and offer a retry on failure.
+  async function runUpload(file, type) {
+    const preview = $('compose').querySelector('.attachment-preview');
+    const progress = preview ? preview.querySelector('.upload-progress') : null;
+    const bar = progress ? progress.querySelector('span') : null;
+    if (progress) {
+      progress.setAttribute('role', 'progressbar');
+      progress.setAttribute('aria-valuemin', '0');
+      progress.setAttribute('aria-valuemax', '100');
+      progress.setAttribute('aria-valuenow', '0');
+    }
+    try {
+      const data = await uploadFile(file, type, bar);
+      closeAttachmentPreview();
+      applyUploadedMessage(data);
+      showToast('Attachment sent.', 'success');
+    } catch (err) {
+      const code = err && err.code ? err.code : (err && err.message) || '';
+      if (code === 'FILE_TOO_LARGE') showToast('File too large. The maximum size is 25MB.', 'error');
+      else if (code === 'INVALID_FILE_TYPE') showToast('That file type is not allowed.', 'error');
+      else if (code === 'FORBIDDEN') showToast('You cannot upload to this conversation.', 'error');
+      else if (code === 'UNAUTHENTICATED') showToast('Your session expired. Please sign in again.', 'error');
+      else showToast('Upload failed. Check your connection and retry.', 'error');
+      // Offer a retry that reuses the same file.
+      if (preview) {
+        if (progress) progress.remove();
+        const retryBtn = createElement('button', 'attachment-retry');
+        retryBtn.type = 'button';
+        retryBtn.textContent = 'Retry upload';
+        retryBtn.addEventListener('click', () => { retryBtn.remove(); runUpload(file, type); });
+        preview.append(retryBtn);
+      }
+    }
+  }
+
+  // Insert the persisted attachment message into the active conversation.
+  function applyUploadedMessage(data) {
+    const chat = active;
+    if (!chat || !data || !data.message) return;
+    const message = { ...data.message, signedUrl: (data.attachment && data.attachment.signedUrl) || null };
+    upsertMessage(chat, message, { append: true });
+    sortMessages(chat.messages);
+    sortChats();
+    if (active === chat) { render(nearBottom()); resize(); } else list();
+  }
+
+  // Build a safe attachment preview (no innerHTML with user-controlled values).
   function showAttachmentPreview(file, type) {
     closeAttachmentMenu();
+    closeAttachmentPreview();
     const preview = createElement('div', 'attachment-preview');
     preview.dataset.type = type;
     preview.dataset.file = file.name;
+
     const reader = new FileReader();
-    reader.onload = (e) => {
-      const content = e.target.result;
+    reader.onload = (evt) => {
+      const content = evt.target.result;
       if (type === 'image') {
-        preview.innerHTML = `<img src="${content}" alt="${file.name}" class="attachment-preview-image" />`;
+        const img = createElement('img', 'attachment-preview-image');
+        img.alt = file.name;
+        img.src = content;
+        preview.append(img);
       } else if (type === 'video') {
-        preview.innerHTML = `<video controls class="attachment-preview-video"><source src="${content}" type="${file.type}" /></video>`;
+        const video = createElement('video', 'attachment-preview-video');
+        video.controls = true;
+        const source = createElement('source');
+        source.src = content;
+        source.type = file.type;
+        video.append(source);
+        preview.append(video);
       } else if (type === 'audio') {
-        preview.innerHTML = `<audio controls class="attachment-preview-audio"><source src="${content}" type="${file.type}" /></audio>`;
-      } else if (type === 'document') {
-        const ext = file.name.split('.').pop().toLowerCase();
-        const icons = { pdf: '📄', doc: '📝', xls: '📊', ppt: '📈', jpg: '🖼', png: '🖼', mp4: '🎬', mp3: '🎵' };
-        const icon = icons[ext] || '📄';
-        preview.innerHTML = `<div class="attachment-preview-document"><span>${icon}</span><span>${file.name}</span><span>${formatBytes(file.size)}</span></div>`;
+        const audio = createElement('audio', 'attachment-preview-audio');
+        audio.controls = true;
+        const source = createElement('source');
+        source.src = content;
+        source.type = file.type;
+        audio.append(source);
+        preview.append(audio);
+      } else {
+        const doc = createElement('div', 'attachment-preview-document');
+        doc.append(createElement('span', 'attachment-icon', '📄'));
+        doc.append(createElement('span', 'attachment-name', file.name));
+        doc.append(createElement('span', 'attachment-size', formatBytes(file.size)));
+        preview.append(doc);
       }
+
+      const progress = createElement('div', 'upload-progress');
+      const bar = createElement('span');
+      progress.append(bar);
+      preview.append(progress);
+
       const closeBtn = createElement('button', 'attachment-close');
       closeBtn.type = 'button';
-      closeBtn.ariaLabel = 'Close preview';
-      closeBtn.addEventListener('click', closeAttachmentPreview);
-      preview.appendChild(closeBtn);
-      $('compose').appendChild(preview);
+      closeBtn.textContent = '✕';
+      closeBtn.setAttribute('aria-label', 'Cancel attachment');
+      closeBtn.addEventListener('click', () => closeAttachmentPreview());
+      preview.append(closeBtn);
+
+      $('compose').append(preview);
     };
     reader.readAsDataURL(file);
   }
 
-  function closeAttachmentPreview(event) {
-    if (event) event.target.parentElement.remove();
+  function closeAttachmentPreview() {
     const preview = $('compose').querySelector('.attachment-preview');
     if (preview) preview.remove();
   }
 
   function formatBytes(bytes) {
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    if (!bytes || bytes < 0) return '0 B';
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+    return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
   }
 
-  // Upload file to S3 via backend
-  async function uploadFile(file, type) {
-    const formData = new FormData();
-    formData.append('file', file);
-    formData.append('type', type);
-    try {
-      const data = await api('/api/media/upload', {
-        method: 'POST',
-        body: formData,
-        headers: { 'Content-Type': 'multipart/form-data' }
+  // Upload a file to the conversation media endpoint with real progress.
+  function uploadFile(file, type, progressBar, retryTarget) {
+    return new Promise((resolve, reject) => {
+      const chat = active;
+      if (!chat) { reject(new Error('NO_CONVERSATION')); return; }
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('type', type);
+
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', '/api/chat/conversations/' + escId(chat.id) + '/media', true);
+      xhr.withCredentials = true;
+      xhr.upload.addEventListener('progress', (evt) => {
+        if (!evt.lengthComputable || !progressBar) return;
+        const pct = Math.round((evt.loaded / evt.total) * 100);
+        progressBar.style.width = pct + '%';
+        progressBar.parentElement.setAttribute('aria-valuenow', String(pct));
       });
-      // Send message with media reference
-      const mediaRef = data.url ? { url: data.url, type, name: data.name || file.name } : null;
-      sendMediaMessage(mediaRef);
-      closeAttachmentPreview();
-    } catch (err) {
-      showToast('Upload failed. Please retry.');
-      // Add retry button
-      const preview = $('compose').querySelector('.attachment-preview');
-      if (preview) {
-        const retryBtn = createElement('button', 'attachment-retry');
-        retryBtn.type = 'button';
-        retryBtn.textContent = 'Retry';
-        retryBtn.addEventListener('click', () => uploadFile(file, type));
-        preview.appendChild(retryBtn);
-      }
-    }
+      xhr.addEventListener('load', () => {
+        let body = null;
+        try { body = JSON.parse(xhr.responseText); } catch {}
+        if (xhr.status >= 200 && xhr.status < 300 && body && body.ok) {
+          resolve(body);
+        } else {
+          const err = new Error((body && body.code) || ('UPLOAD_FAILED_' + xhr.status));
+          err.status = xhr.status;
+          err.code = body && body.code;
+          reject(err);
+        }
+      });
+      xhr.addEventListener('error', () => reject(new Error('NETWORK_ERROR')));
+      xhr.addEventListener('abort', () => reject(new Error('UPLOAD_ABORTED')));
+      xhr.send(formData);
+    });
   }
-
-  async function sendMediaMessage(mediaRef) {
-    if (!active || !user || !socket || !socket.connected || !active.joined) return;
-    const chat = active;
-    const clientMessageId = makeClientMessageId();
-    const msg = {
-      id: 'pending-' + clientMessageId,
-      clientMessageId,
-      userId: user.id,
-      sender: user.fullName,
-      text: '',
-      media: mediaRef,
-      out: true,
-      pending: true
-    };
-    // Add pending message to UI immediately
-    chat.messages.push(msg);
-    sortMessages(chat.messages);
-    sortChats();
-    list();
-    if (active === chat) render(nearBottom());
-    // Send via Socket.IO
-    socket.emit('message.create', msg);
-  }
-
-  // Toast notification
-  function showToast(message) {
-    const toast = createElement('div', 'toast');
+  // Toast notification (rendered above the composer, auto-dismissing).
+  function showToast(message, kind = 'info') {
+    const toast = createElement('div', 'toast' + (kind === 'error' ? ' error' : kind === 'success' ? ' success' : ' info'));
     toast.textContent = message;
-    $('compose').appendChild(toast);
-    setTimeout(() => toast.remove(), 5000);
+    toast.setAttribute('role', kind === 'error' ? 'alert' : 'status');
+    document.body.append(toast);
+    setTimeout(() => { toast.remove(); }, 5000);
   }
 
   function createElement(tag, className) {
@@ -711,14 +1158,321 @@
     return el;
   }
 
+  // ---------------------------------------------------------------------------
+  // Emoji picker
+  // ---------------------------------------------------------------------------
+  const EMOJI_SET = [
+    '😀','😃','😄','😁','😆','😅','😂','🙂','🙃','😉','😊','😇',
+    '🥰','😍','🤩','😘','😗','😚','😙','😋','😛','😜','🤪','😝',
+    '🤗','🤭','🤫','🤔','🤐','😐','😑','😶','😏','😒','🙄','😬',
+    '😮','😯','😲','😳','🥺','😦','😧','😨','😰','😥','😢','😭',
+    '😱','😖','😣','😞','😓','😩','😫','🥱','😤','😡','😠','🤬',
+    '👍','👎','👏','🙌','🤝','🙏','💪','✌️','🤞','👌','🤌','🤙',
+    '❤️','🧡','💛','💚','💙','💜','🖤','🤍','💔','💯','✅','❌',
+    '🔥','✨','⭐','🌟','💫','🎉','🎊','🎁','🏆','🥇','⚡','🌈'
+  ];
+
+  function closeEmojiPicker() {
+    const picker = document.getElementById('emoji-picker');
+    if (picker) picker.remove();
+    $('emoji').setAttribute('aria-expanded', 'false');
+    document.removeEventListener('click', closeEmojiOnOutside);
+    document.removeEventListener('keydown', closeEmojiOnEscape);
+  }
+
+  function toggleEmojiPicker() {
+    const existing = document.getElementById('emoji-picker');
+    if (existing) { closeEmojiPicker(); return; }
+    const picker = createElement('div', 'emoji-picker');
+    picker.id = 'emoji-picker';
+    picker.setAttribute('role', 'dialog');
+    picker.setAttribute('aria-label', 'Emoji picker');
+    const grid = createElement('div', 'emoji-grid');
+    EMOJI_SET.forEach((glyph) => {
+      const btn = createElement('button', 'emoji-item');
+      btn.type = 'button';
+      btn.textContent = glyph;
+      btn.setAttribute('aria-label', 'Insert ' + glyph);
+      btn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        const start = input.selectionStart || input.value.length;
+        const end = input.selectionEnd || input.value.length;
+        input.value = input.value.slice(0, start) + glyph + input.value.slice(end);
+        input.focus();
+        input.setSelectionRange(start + glyph.length, start + glyph.length);
+        resize();
+        schedulePredictiveSuggestions();
+      });
+      grid.append(btn);
+    });
+    picker.append(grid);
+    $('compose').append(picker);
+    $('emoji').setAttribute('aria-expanded', 'true');
+    // The listener must stay registered: a one-shot listener would be
+    // consumed by the first emoji click and the picker could then never be
+    // dismissed by clicking outside.
+    document.addEventListener('click', closeEmojiOnOutside);
+    document.addEventListener('keydown', closeEmojiOnEscape);
+  }
+
+  function closeEmojiOnOutside(event) {
+    const picker = document.getElementById('emoji-picker');
+    if (picker && !picker.contains(event.target) && event.target !== $('emoji')) {
+      closeEmojiPicker();
+    }
+  }
+
+  function closeEmojiOnEscape(event) {
+    if (event.key !== 'Escape') return;
+    const picker = document.getElementById('emoji-picker');
+    if (!picker) return;
+    closeEmojiPicker();
+    $('emoji').focus();
+  }
+
+  $('emoji').addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleEmojiPicker();
+  });
+
+  // ---------------------------------------------------------------------------
+  // Message search within the active conversation
+  // ---------------------------------------------------------------------------
+  function toggleMessageSearch() {
+    const panel = $('message-search');
+    const btn = $('search-messages-btn');
+    if (!panel.hidden) {
+      panel.hidden = true;
+      btn.setAttribute('aria-pressed', 'false');
+      return;
+    }
+    panel.hidden = false;
+    btn.setAttribute('aria-pressed', 'true');
+    const field = $('message-search-input');
+    field.value = '';
+    field.focus();
+    runMessageSearch('');
+  }
+
+  function runMessageSearch(query) {
+    const results = $('message-search-results');
+    results.replaceChildren();
+    const chat = active;
+    if (!chat) return;
+    const q = String(query || '').trim().toLowerCase();
+    if (!q) {
+      const hint = node('li', 'message-search-empty', 'Type to search this conversation.');
+      results.append(hint);
+      return;
+    }
+    const matches = chat.messages.filter((m) => String(m.text || '').toLowerCase().includes(q)).slice(-50).reverse();
+    if (!matches.length) {
+      const empty = node('li', 'message-search-empty', 'No messages found.');
+      results.append(empty);
+      return;
+    }
+    matches.forEach((m) => {
+      const li = node('li');
+      const btn = node('button', 'message-search-hit');
+      btn.type = 'button';
+      const text = String(m.text || '');
+      const idx = text.toLowerCase().indexOf(q);
+      const before = text.slice(Math.max(0, idx - 40), idx);
+      const match = text.slice(idx, idx + q.length);
+      const after = text.slice(idx + q.length, idx + q.length + 80);
+      btn.append(document.createTextNode((idx > 40 ? '…' : '') + before));
+      btn.append(node('mark', '', match));
+      btn.append(document.createTextNode(after));
+      btn.addEventListener('click', () => {
+        focusMessage(m.id);
+      });
+      li.append(btn);
+      results.append(li);
+    });
+  }
+
+  // Scroll to a specific message and highlight it briefly.
+  function focusMessage(messageId) {
+    const el = timeline.querySelector('[data-message-id="' + messageId + '"]');
+    if (!el) return;
+    el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    el.classList.add('highlight');
+    setTimeout(() => el.classList.remove('highlight'), 1800);
+  }
+
+  $('search-messages-btn').addEventListener('click', toggleMessageSearch);
+  $('message-search-input').addEventListener('input', (e) => runMessageSearch(e.target.value));
+
+  // ---------------------------------------------------------------------------
+  // Conversation information panel
+  // ---------------------------------------------------------------------------
+  async function toggleInfoPanel() {
+    const panel = $('info-panel');
+    const btn = $('info-btn');
+    if (!panel.hidden) {
+      panel.hidden = true;
+      btn.setAttribute('aria-pressed', 'false');
+      return;
+    }
+    const chat = active;
+    if (!chat) return;
+    panel.hidden = false;
+    btn.setAttribute('aria-pressed', 'true');
+    $('info-name').textContent = chat.name;
+    $('info-kind').textContent = chat.type === 'group'
+      ? (chat.memberCount || 0) + (chat.memberCount === 1 ? ' member · Private group' : ' members · Private group')
+      : chat.type === 'direct' ? 'Direct message' : 'Public community';
+    const list = $('info-members');
+    list.replaceChildren();
+    const isGroup = chat.type === 'group';
+    $('info-rename').hidden = !isGroup;
+    $('info-leave').hidden = !isGroup;
+    if (isGroup) {
+      try {
+        const data = await api('/api/chat/groups/' + escId(chat.id) + '/members');
+        const members = (data && data.members) || [];
+        if (!members.length) {
+          list.append(node('li', 'subtle', 'No members listed.'));
+        }
+        members.forEach((member) => {
+          const li = node('li');
+          const label = member.fullName + (member.isAdmin ? ' · admin' : '');
+          li.append(node('span', '', label));
+          if (chat.isAdmin && member.id !== user.id) {
+            const remove = node('button', 'member-remove', 'Remove');
+            remove.type = 'button';
+            remove.setAttribute('aria-label', 'Remove ' + member.fullName);
+            remove.addEventListener('click', async () => {
+              try {
+                await api('/api/chat/groups/' + escId(chat.id) + '/members', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ remove: [member.id] })
+                });
+                showToast('Member removed.', 'success');
+                toggleInfoPanel();
+                await refreshGroups();
+              } catch (err) {
+                showToast('Could not remove member.', 'error');
+              }
+            });
+            li.append(remove);
+          }
+          list.append(li);
+        });
+      } catch (err) {
+        list.append(node('li', 'subtle', 'Could not load members.'));
+      }
+    } else {
+      list.append(node('li', 'subtle', chat.type === 'direct' ? 'Only you and the other participant can see this conversation.' : 'Anyone in Cove can join this community.'));
+    }
+  }
+
+  $('info-btn').addEventListener('click', toggleInfoPanel);
+
+  $('info-rename').addEventListener('click', async () => {
+    const chat = active;
+    if (!chat) return;
+    const name = window.prompt('Rename group', chat.name);
+    if (!name || !name.trim()) return;
+    try {
+      const data = await api('/api/chat/groups/' + escId(chat.id), {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: name.trim() })
+      });
+      if (data && data.group) {
+        chat.name = data.group.name;
+        chat.initials = initials(chat.name);
+        chat.memberCount = data.group.memberCount;
+        list();
+        render(false);
+        $('info-name').textContent = chat.name;
+        showToast('Group renamed.', 'success');
+      }
+    } catch (err) {
+      showToast(err && err.message === 'FORBIDDEN' ? 'Only group admins can rename this group.' : 'Could not rename group.', 'error');
+    }
+  });
+
+  $('info-leave').addEventListener('click', async () => {
+    const chat = active;
+    if (!chat) return;
+    if (!window.confirm('Leave this group?')) return;
+    try {
+      await api('/api/chat/groups/' + escId(chat.id) + '/leave', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({})
+      });
+      const idx = chats.findIndex((c) => c.id === chat.id);
+      if (idx !== -1) chats.splice(idx, 1);
+      $('info-panel').hidden = true;
+      $('info-btn').setAttribute('aria-pressed', 'false');
+      list();
+      // Select the next conversation *without* pre-assigning `active`:
+      // selectConversation() short-circuits when `active` already points at
+      // the target, which would leave the header showing the group we left.
+      const next = chats[0] || null;
+      if (next) {
+        await selectConversation(next.id, true);
+      } else {
+        active = null;
+        $('chat-name').textContent = 'No conversation';
+        $('chat-kind').textContent = 'Select a conversation';
+        $('chat-badge').textContent = 'PUBLIC';
+        render(true);
+      }
+      showToast('You left the group.', 'success');
+    } catch (err) {
+      showToast('Could not leave the group.', 'error');
+    }
+  });
+
+  // Refresh the group list from the backend.
+  async function refreshGroups() {
+    try {
+      const data = await api('/api/chat/groups');
+      const groups = (data && data.groups) || [];
+      // Remove groups the user is no longer a member of.
+      const ids = new Set(groups.map((g) => g.id));
+      for (let i = chats.length - 1; i >= 0; i--) {
+        if (chats[i].type === 'group' && !ids.has(chats[i].id)) chats.splice(i, 1);
+      }
+      groups.forEach((g) => {
+        const existing = chats.find((c) => c.id === g.id);
+        if (existing) {
+          existing.name = g.name;
+          existing.memberCount = g.memberCount;
+          existing.isAdmin = g.isAdmin;
+          existing.initials = initials(g.name);
+        } else {
+          upsertConversation(g);
+        }
+      });
+      sortChats();
+      list();
+    } catch (err) {
+      // Non-fatal: keep the current view.
+    }
+  }
+
   // AI Preferences
   let aiEnabled = true;
   let aiTone = 'auto';
+  let aiConsent = false; // informed opt-in before sending context to Gemini
+  let predictTimer = null;
+  let predictToken = 0;
+  let smartReplyToken = 0;
+
+  // Privacy Preferences
+  let showOnlineStatus = true;
+  let allowReadReceipts = true;
 
   // Save AI preferences to localStorage
   function saveAiPreferences() {
     try {
-      localStorage.setItem('coveAiPrefs', JSON.stringify({ enabled: aiEnabled, tone: aiTone }));
+      localStorage.setItem('coveAiPrefs', JSON.stringify({ enabled: aiEnabled, tone: aiTone, consent: aiConsent }));
     } catch (e) {
       // Ignore storage errors
     }
@@ -732,50 +1486,94 @@
         const p = JSON.parse(prefs);
         aiEnabled = p.enabled !== false;  // Default to enabled
         aiTone = p.tone || 'auto';
+        aiConsent = p.consent === true;
       }
     } catch (e) {
       // Ignore storage errors
     }
   }
 
-  // Fetch predictive typing suggestions from backend
-  async function fetchPredictiveSuggestions() {
-    if (!aiEnabled || !active || !user || !active.joined) {
+  // Load privacy preferences from localStorage (set on the Settings page).
+  function loadPrivacyPreferences() {
+    try {
+      const prefs = localStorage.getItem('covePrivacyPrefs');
+      if (prefs) {
+        const p = JSON.parse(prefs);
+        showOnlineStatus = p.showOnlineStatus !== false;
+        allowReadReceipts = p.allowReadReceipts !== false;
+      }
+    } catch (e) {
+      // Ignore storage errors
+    }
+  }
+
+  // Request explicit consent the first time AI suggestions are used.
+  async function ensureAiConsent() {
+    if (aiConsent) return true;
+    const ok = window.confirm(
+      'Cove can use Google Gemini to suggest replies.\n\n' +
+      'This sends your draft text and recent conversation messages to Google\'s Gemini API. ' +
+      'Nothing is sent until you agree, and you can turn this off at any time in Settings.\n\n' +
+      'Enable AI suggestions?'
+    );
+    if (!ok) {
+      aiEnabled = false;
+      saveAiPreferences();
+      return false;
+    }
+    aiConsent = true;
+    saveAiPreferences();
+    return true;
+  }
+
+  // Debounced predictive typing. Stale responses are discarded.
+  function schedulePredictiveSuggestions() {
+    if (predictTimer) clearTimeout(predictTimer);
+    const draft = input.value.trim();
+    if (!aiEnabled || !aiConsent || draft.length < 3) {
       clearAiSuggestions();
       return;
     }
+    predictTimer = setTimeout(() => { fetchPredictiveSuggestions(draft); }, 350);
+  }
+
+  // Fetch predictive typing suggestions from backend
+  async function fetchPredictiveSuggestions(draftText) {
+    if (!aiEnabled || !aiConsent || !active || !user || !active.joined) {
+      clearAiSuggestions();
+      return;
+    }
+    const token = ++predictToken;
+    const conversationId = active.id;
     try {
       const data = await api('/api/ai/predict', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          conversationId: active.id,
-          draftText: input.value.trim(),
-          tone: aiTone
-        })
+        body: JSON.stringify({ conversationId, draftText, tone: aiTone })
       });
+      // Ignore stale responses (conversation switched or a newer request started).
+      if (token !== predictToken || !active || active.id !== conversationId) return;
       displayAiSuggestions(data.suggestions || []);
     } catch (err) {
-      clearAiSuggestions();
+      if (token === predictToken) clearAiSuggestions();
     }
   }
 
-  // Fetch smart replies for incoming message
+  // Fetch smart replies for an incoming message
   async function fetchSmartReplies(incomingMessageText) {
-    if (!aiEnabled || !active || !user) return;
+    if (!aiEnabled || !aiConsent || !active || !user) return;
+    const token = ++smartReplyToken;
+    const conversationId = active.id;
     try {
       const data = await api('/api/ai/smart-replies', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          conversationId: active.id,
-          incomingMessageText: incomingMessageText || '',
-          tone: aiTone
-        })
+        body: JSON.stringify({ conversationId, incomingMessageText: incomingMessageText || '', tone: aiTone })
       });
+      if (token !== smartReplyToken || !active || active.id !== conversationId) return;
       displaySmartReplies(data.replies || []);
     } catch (err) {
-      // Silently fail - normal chat should remain functional
+      // Silently fail - normal chat must remain functional without AI.
     }
   }
 
@@ -789,22 +1587,42 @@
     }
     box.hidden = false;
     box.replaceChildren();
-    suggestions.slice(0, 3).forEach((suggestion, i) => {
+    // De-duplicate against the words already present in the draft.
+    const draftWords = new Set(
+      input.value.toLowerCase().split(/\s+/).filter(Boolean)
+    );
+    let shown = 0;
+    for (const suggestion of suggestions.slice(0, 3)) {
+      const text = String(suggestion || '').trim();
+      if (!text) continue;
+      const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+      // Skip a suggestion whose words all already appear in the draft.
+      if (words.length && words.every((w) => draftWords.has(w))) continue;
       const chip = createElement('button', 'ai-chip');
       chip.type = 'button';
-      chip.ariaLabel = `AI suggestion ${i + 1}`;
-      chip.textContent = suggestion;
+      chip.setAttribute('aria-label', 'AI suggestion ' + (shown + 1) + ': ' + text);
+      chip.textContent = text;
       chip.addEventListener('click', () => {
-        // Insert suggestion into composer
-        const current = input.value.trim();
-        const newText = current ? current + ' ' + suggestion : suggestion;
-        input.value = newText;
+        // Append the suggestion without repeating the trailing word.
+        const current = input.value.replace(/\s+$/, '');
+        const lastWord = (current.split(/\s+/).pop() || '').toLowerCase();
+        const suggestionWords = text.split(/\s+/);
+        let toAppend = text;
+        if (lastWord && suggestionWords[0] && suggestionWords[0].toLowerCase() === lastWord) {
+          toAppend = suggestionWords.slice(1).join(' ');
+        }
+        input.value = toAppend ? (current ? current + ' ' + toAppend : toAppend) : current;
         input.focus();
+        input.setSelectionRange(input.value.length, input.value.length);
+        resize();
         clearAiSuggestions();
+        schedulePredictiveSuggestions();
       });
       box.append(chip);
-      if (i < 2) box.append(node('span', 'subtle', ' · '));
-    });
+      shown += 1;
+      if (shown < 3) box.append(node('span', 'ai-separator', '·'));
+    }
+    if (!shown) { box.hidden = true; box.replaceChildren(); }
   }
 
   // Clear predictive typing suggestions
@@ -868,29 +1686,32 @@
     saveAiPreferences();
   }
 
-  // Initialize AI preferences on load
+  // Initialize AI + privacy preferences on load
   loadAiPreferences();
+  loadPrivacyPreferences();
 
-  // AI suggestion display element
-  const aiSuggestionsBox = createElement('div', 'ai-suggestions-box');
-  aiSuggestionsBox.id = 'ai-suggestions';
-  aiSuggestionsBox.role = 'status';
-  aiSuggestionsBox.ariaLive = 'polite';
-  aiSuggestionsBox.hidden = true;
-  $('compose').insertBefore(aiSuggestionsBox, $('attach'));
-
-  const aiSmartRepliesBox = createElement('div', 'ai-smart-replies-box');
-  aiSmartRepliesBox.id = 'ai-smart-replies';
-  aiSmartRepliesBox.role = 'alert';
-  aiSmartRepliesBox.hidden = true;
-  $('compose').insertBefore(aiSmartRepliesBox, $('attach'));
+  // The AI suggestion containers are declared in chat.html; they are only
+  // referenced here so the markup stays the single source of truth.
 
   // Event listeners
   $('back').addEventListener('click', () => { $('shell').classList.remove('open'); $('search').focus(); });
   timeline.addEventListener('scroll', () => { $('jump').hidden = nearBottom(); });
   $('jump').addEventListener('click', bottom);
   $('search').addEventListener('input', list);
-  input.addEventListener('input', resize);
+  // The composer form must never navigate: sending is handled over Socket.IO.
+  $('compose').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const text = input.value.trim();
+    if (!text || send.disabled) return;
+    input.value = '';
+    resize();
+    sendMessage(text);
+  });
+  input.addEventListener('input', () => {
+    resize();
+    schedulePredictiveSuggestions();
+    notifyTyping();
+  });
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
@@ -996,7 +1817,10 @@
     try {
       const d = await api('/api/auth/me');
       user = d.user;
-      $('profile').textContent = user.fullName.slice(0, 2).toUpperCase();
+      const profileInitials = user.fullName.slice(0, 2).toUpperCase();
+      $('profile').textContent = profileInitials;
+      // The accessible name must contain the visible text (the initials).
+      $('profile').setAttribute('aria-label', profileInitials + ' — your account');
       setAuthToken(d.token);  // Set auth token for Socket.IO connection
       await loadConversations();
       await loadGroups();
@@ -1018,78 +1842,95 @@
     }
   })();
 
-  // Presence and typing indicators
-  socket.on("presence:update", (data) => {
+  // Presence and typing indicator handlers.
+  function onPresenceUpdate(data) {
     const { userId, status, conversationId } = data || {};
-    if (userId) {
-      if (status === "online") {
-        onlineUsers.add(userId);
-      } else if (status === "offline") {
-        onlineUsers.delete(userId);
-      }
-      updatePresenceUI(conversationId);
-    }
-  });
+    if (!userId) return;
+    if (status === "online") onlineUsers.add(userId);
+    else if (status === "offline") onlineUsers.delete(userId);
+    updatePresenceUI(conversationId);
+  }
 
-  socket.on("typing:started", (data) => {
+  function onTypingStarted(data) {
     const { userId, conversationId } = data || {};
     if (!userId || !conversationId) return;
-    if (!presenceState.has(conversationId)) presenceState.set(conversationId, new Set());
-    presenceState.get(conversationId).add(userId);
-    clearTimeout(typingTimeouts.get(conversationId));
-    typingTimeouts.set(conversationId, setTimeout(() => {
-      const users = presenceState.get(conversationId);
-      if (users) users.delete(userId);
-      if (users && users.size > 0) {
-        updateTypingUI(conversationId, Array.from(users));
-      } else {
-        presenceState.delete(conversationId);
-        clearTimeout(typingTimeouts.get(conversationId));
-        updateTypingUI(conversationId, []);
+    if (user && userId === user.id) return; // never show our own typing state
+    if (!typingUsers.has(conversationId)) typingUsers.set(conversationId, new Set());
+    typingUsers.get(conversationId).add(userId);
+    // Auto-expire the indicator if no stop event arrives.
+    const key = conversationId + ':' + userId;
+    const existing = typingTimeouts.get(key);
+    if (existing) clearTimeout(existing);
+    typingTimeouts.set(key, setTimeout(() => {
+      const users = typingUsers.get(conversationId);
+      if (users) {
+        users.delete(userId);
+        if (!users.size) typingUsers.delete(conversationId);
       }
-    }, 3000));
-    updateTypingUI(conversationId, [userId]);
-  });
+      typingTimeouts.delete(key);
+      updateTypingUI(conversationId);
+    }, 4000));
+    updateTypingUI(conversationId);
+  }
 
-  socket.on("typing:stopped", (data) => {
+  function onTypingStopped(data) {
     const { userId, conversationId } = data || {};
     if (!userId || !conversationId) return;
-    const users = presenceState.get(conversationId);
-    if (users) users.delete(userId);
-    if (users && users.size > 0) {
-      updateTypingUI(conversationId, Array.from(users));
-    } else {
-      presenceState.delete(conversationId);
-      clearTimeout(typingTimeouts.get(conversationId));
-      updateTypingUI(conversationId, []);
+    const users = typingUsers.get(conversationId);
+    if (users) {
+      users.delete(userId);
+      if (!users.size) typingUsers.delete(conversationId);
     }
-  });
+    const key = conversationId + ':' + userId;
+    const timer = typingTimeouts.get(key);
+    if (timer) { clearTimeout(timer); typingTimeouts.delete(key); }
+    updateTypingUI(conversationId);
+  }
 
+  // Render the real online/offline state for direct conversations. When the
+  // user has opted out of online status, no presence label is shown at all.
   function updatePresenceUI(conversationId) {
-    const convButton = document.querySelector("[data-chat-id=\"" + conversationId + "\"]");
-    if (convButton) {
-      const statusSpan = convButton.querySelector(".presence-status");
-      if (statusSpan) {
-        if (onlineUsers.has(conversationId === active?.id ? active.userId : 0)) {
-          statusSpan.textContent = "Online";
-          statusSpan.className = "presence-status online";
-        } else {
-          statusSpan.textContent = "Offline";
-          statusSpan.className = "presence-status offline";
-        }
+    const buttons = document.querySelectorAll('.conversation[data-chat-id]');
+    buttons.forEach((btn) => {
+      const chat = chats.find((c) => c.id === btn.dataset.chatId);
+      if (!chat || chat.type !== 'direct' || !chat.participant) return;
+      const existing = btn.querySelector('.presence-status');
+      if (!showOnlineStatus) {
+        if (existing) existing.remove();
+        return;
       }
+      const isOnline = onlineUsers.has(chat.participant.id);
+      const label = isOnline ? 'Online' : 'Offline';
+      const span = existing || node('span', 'presence-status');
+      span.textContent = label;
+      span.className = 'presence-status ' + (isOnline ? 'online' : 'offline');
+      if (!existing) {
+        const info = btn.querySelector('.info');
+        if (info) info.append(span);
+      }
+    });
+    // Header presence for the active direct conversation.
+    if (active && active.type === 'direct' && active.participant) {
+      if (!showOnlineStatus) {
+        $('chat-kind').textContent = 'Direct message';
+        return;
+      }
+      const isOnline = onlineUsers.has(active.participant.id);
+      $('chat-kind').textContent = isOnline ? 'Direct message · Online' : 'Direct message · Offline';
     }
   }
 
-  function updateTypingUI(conversationId, typingUserIds) {
-    const typingEl = document.querySelector("#typing-" + conversationId);
-    if (!typingEl) return;
-    if (typingUserIds.length > 0) {
-      typingEl.textContent = typingUserIds.length + " typing…";
-      typingEl.hidden = false;
-    } else {
-      typingEl.hidden = true;
-    }
+  // Render the typing indicator for the active conversation.
+  function updateTypingUI(conversationId) {
+    const indicator = $('typing-indicator');
+    if (!indicator) return;
+    if (!active || active.id !== conversationId) { indicator.hidden = true; return; }
+    const users = typingUsers.get(conversationId);
+    const count = users ? users.size : 0;
+    if (!count) { indicator.hidden = true; return; }
+    const text = indicator.querySelector('.typing-text');
+    if (text) text.textContent = count === 1 ? 'is typing…' : count + ' people are typing…';
+    indicator.hidden = false;
   }
 
   resize();
