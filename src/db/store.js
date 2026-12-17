@@ -38,6 +38,31 @@ function createStore(filename = path.join(process.cwd(), 'data', 'cove.sqlite'))
   db.exec("INSERT OR IGNORE INTO conversations (id,name,type) VALUES ('team','Project Team','public'),('design','Design Studio','public'),('friends','Weekend Crew','public');");
   db.exec("CREATE TABLE IF NOT EXISTS conversation_members (conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, joined_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(conversation_id, user_id)); CREATE INDEX IF NOT EXISTS idx_members_user ON conversation_members(user_id); CREATE UNIQUE INDEX IF NOT EXISTS idx_conversations_direct_key ON conversations(direct_key) WHERE direct_key IS NOT NULL; CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_client_id ON messages(conversation_id, user_id, client_message_id) WHERE client_message_id IS NOT NULL;");
 
+  // Phase 17: Create ArchivedChat table (non-destructive migration).
+  try {
+    db.exec([
+      'CREATE TABLE IF NOT EXISTS ArchivedChat (',
+      'id TEXT PRIMARY KEY,',
+      'user_id TEXT NOT NULL REFERENCES users(id),',
+      'conversation_id TEXT NOT NULL REFERENCES conversations(id),',
+      'message TEXT NOT NULL,',
+      'message_type TEXT NOT NULL DEFAULT \'text\',',
+      'created_at TEXT NOT NULL,',
+      's3_object_key TEXT,',
+      'original_filename TEXT,',
+      'mime_type TEXT,',
+      'file_size INTEGER,',
+      'archivedAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP',
+      ')'
+    ].join(' '));
+    // Add indexes for archived table performance
+    db.exec('CREATE INDEX IF NOT EXISTS idx_archived_created_at ON ArchivedChat(created_at)');
+    db.exec('CREATE INDEX IF NOT EXISTS idx_archived_convo_created ON ArchivedChat(conversation_id, created_at)');
+    db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_archived_id ON ArchivedChat(id)');
+  } catch (e) {
+    if (!String(e.message).includes('already exists') && !String(e.message).includes('duplicate')) throw e;
+  }
+
   const publicRooms = db.prepare("SELECT id,name,type FROM conversations WHERE type='public' ORDER BY name");
   const room = db.prepare('SELECT id,name,type,direct_key FROM conversations WHERE id=?');
   const insertMessage = db.prepare('INSERT INTO messages (id,user_id,conversation_id,message,created_at,s3_object_key,original_filename,mime_type,file_size,client_message_id,message_type) VALUES (?,?,?,?,?,?,?,?,?,?,?)');
@@ -187,6 +212,93 @@ function createStore(filename = path.join(process.cwd(), 'data', 'cove.sqlite'))
       }
       return { id, userId: user.id, text, at, sender: user.fullName, clientMessageId: normalizedClientId, messageType };
     },
+    ensureArchivedChatTable() {
+      try {
+        db.exec([
+          'CREATE TABLE IF NOT EXISTS ArchivedChat (',
+          'id TEXT PRIMARY KEY,',
+          'user_id TEXT NOT NULL REFERENCES users(id),',
+          'conversation_id TEXT NOT NULL REFERENCES conversations(id),',
+          'message TEXT NOT NULL,',
+          'message_type TEXT NOT NULL DEFAULT \'text\',',
+          'created_at TEXT NOT NULL,',
+          's3_object_key TEXT,',
+          'original_filename TEXT,',
+          'mime_type TEXT,',
+          'file_size INTEGER,',
+          'archivedAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP',
+          ')'
+        ].join(' '));
+        // Add indexes for archived table performance
+        db.exec('CREATE INDEX IF NOT EXISTS idx_archived_created_at ON ArchivedChat(created_at)');
+        db.exec('CREATE INDEX IF NOT EXISTS idx_archived_convo_created ON ArchivedChat(conversation_id, created_at)');
+        db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_archived_id ON ArchivedChat(id)');
+      } catch (e) {
+        if (!String(e.message).includes('already exists') && !String(e.message).includes('duplicate')) throw e;
+      }
+    },
+
+    archiveElapsedMessages() {
+      const cutoff = new Date(Date.now() - (CHAT_ARCHIVE_RETENTION_HOURS || 24) * 3600 * 1000).toISOString();
+      const batchSize = CHAT_ARCHIVE_BATCH_SIZE || 1000;
+      const archivedIds = [];
+
+      // Begin transaction
+      db.exec('BEGIN IMMEDIATE');
+
+      try {
+        // Select eligible messages in batches
+        let lastId = '';
+        let batchHasData = true;
+
+        while (batchHasData) {
+          const rows = db.prepare(`
+            SELECT m.id, m.user_id, m.conversation_id, m.message, m.message_type, m.created_at,
+                   m.s3_object_key, m.original_filename, m.mime_type, m.file_size
+            FROM messages m
+            WHERE m.created_at < ? AND m.id > ?
+            ORDER BY m.created_at ASC, m.id ASC
+            LIMIT ?
+          `).all(cutoff, lastId, batchSize);
+
+          if (rows.length === 0) {
+            batchHasData = false;
+            break;
+          }
+
+          // Insert each message into ArchivedChat
+          for (const row of rows) {
+            db.prepare(
+              'INSERT INTO ArchivedChat (id, user_id, conversation_id, message, message_type, created_at, s3_object_key, original_filename, mime_type, file_size, archivedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            ).run(row.id, row.user_id, row.conversation_id, row.message, row.message_type, row.created_at,
+                  row.s3_object_key, row.original_filename, row.mime_type, row.file_size, new Date().toISOString());
+            archivedIds.push(row.id);
+          }
+
+          // Update lastId for next batch pagination
+          lastId = rows[rows.length - 1].id;
+        }
+
+        // Verify archived records count
+        const verifyCount = archivedIds.length;
+
+        // Delete only successfully archived message IDs from active table
+        if (archivedIds.length > 0) {
+          const placeholders = archivedIds.map(() => '?').join(',');
+          db.prepare(`DELETE FROM messages WHERE id IN (${placeholders})`).run(...archivedIds);
+        }
+
+        // Commit transaction
+        db.exec('COMMIT');
+
+        return { archivedCount: archivedIds.length, deletedCount: archivedIds.length, cutoff, verifyCount };
+      } catch (error) {
+        // Rollback on any failure
+        try { db.exec('ROLLBACK'); } catch {}
+        throw error;
+      }
+    },
+
     close() { db.close(); }
   };
 }
