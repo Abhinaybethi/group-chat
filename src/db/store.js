@@ -38,6 +38,9 @@ function createStore(filename = path.join(process.cwd(), 'data', 'cove.sqlite'))
   db.exec("INSERT OR IGNORE INTO conversations (id,name,type) VALUES ('team','Project Team','public'),('design','Design Studio','public'),('friends','Weekend Crew','public');");
   db.exec("CREATE TABLE IF NOT EXISTS conversation_members (conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, joined_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(conversation_id, user_id)); CREATE INDEX IF NOT EXISTS idx_members_user ON conversation_members(user_id); CREATE UNIQUE INDEX IF NOT EXISTS idx_conversations_direct_key ON conversations(direct_key) WHERE direct_key IS NOT NULL; CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_client_id ON messages(conversation_id, user_id, client_message_id) WHERE client_message_id IS NOT NULL;");
 
+  // Phase 19H: conversation history index (bounded pagination support).
+  db.exec("CREATE INDEX IF NOT EXISTS idx_messages_convo_created ON messages(conversation_id, created_at);");
+
   // Phase 19 migration: group administrator flag (non-destructive).
   try { db.exec('ALTER TABLE conversation_members ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0'); } catch (e) { if (!String(e.message).includes('duplicate column name')) throw e; }
 

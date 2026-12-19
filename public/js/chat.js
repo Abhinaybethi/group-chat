@@ -622,7 +622,8 @@
       // read receipts enabled, mark it as read.
       acknowledgeMessage(chat, d.message, { delivered: true, read: allowReadReceipts });
       // Offer smart replies for what the other participant just wrote.
-      if (user && d.message.userId !== user.id && d.message.messageType !== 'system') {
+      // In economical mode smart replies are on demand only.
+      if (!economicalMode && user && d.message.userId !== user.id && d.message.messageType !== 'system') {
         fetchSmartReplies(d.message.text);
       }
     } else {
@@ -1702,10 +1703,14 @@
   }
 
   // Debounced predictive typing. Stale responses are discarded.
+  // Phase 19H: economical mode (AI_ECONOMICAL_MODE) makes smart replies
+  // on demand only instead of automatic for incoming messages.
+  let economicalMode = window.COVE_AI_ECONOMICAL_MODE === true;
+
   function schedulePredictiveSuggestions() {
     if (predictTimer) clearTimeout(predictTimer);
     const draft = input.value.trim();
-    if (!aiEnabled || draft.length < 3) {
+    if (!aiEnabled || draft.length < 15) {
       clearAiSuggestions();
       return;
     }
@@ -1714,7 +1719,7 @@
       // used. Without it no conversation text would ever reach Gemini.
       if (!(await ensureAiConsent())) { clearAiSuggestions(); return; }
       fetchPredictiveSuggestions(draft);
-    }, 350);
+    }, 1200);
   }
 
   // Fetch predictive typing suggestions from backend

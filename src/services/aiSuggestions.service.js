@@ -1,6 +1,7 @@
 'use strict';
 
 const geminiService = require('./gemini.service');
+const aiGateway = require('./aiGateway');
 
 /**
  * AI Suggestions Service - handles authenticated AI suggestion generation
@@ -60,7 +61,8 @@ function cacheTtlSeconds() {
  * @returns {number}
  */
 function debounceMs() {
-  return readInt('AI_DEBOUNCE_MS', 600);
+  // Phase 19H: default predictive typing debounce is 1200 ms.
+  return readInt('AI_DEBOUNCE_MS', 1200);
 }
 
 /**
@@ -72,6 +74,23 @@ function debounceMs() {
  */
 function rateLimitPerMinute() {
   return readInt('AI_RATE_LIMIT_PER_MINUTE', 12);
+}
+
+/** Minimum draft length (Phase 19H). */
+function minDraftLength() {
+  return readInt('AI_MIN_DRAFT_LENGTH', 15);
+}
+
+/** Per-user cooldown between AI requests (Phase 19H default: 5 seconds). */
+function userCooldownMs() {
+  return readInt('AI_USER_COOLDOWN_MS', 5000);
+}
+
+const lastRequestAt = {};
+
+function withinUserCooldown(userId) {
+  const last = lastRequestAt[userId] || 0;
+  return Date.now() - last < userCooldownMs();
 }
 
 /** Get cached suggestions */
@@ -151,6 +170,11 @@ async function generatePredictiveSuggestions(conversationId, draftText, options 
     return [];
   }
 
+  // Phase 19H: minimum draft length is 15 characters.
+  if (!draftText || draftText.trim().length < minDraftLength()) {
+    return [];
+  }
+
   // Check cache first
   const cacheKey = `prediction:${userId}:${conversationId}:${draftText}:${tone}`;
   const cached = getCachedSuggestion(cacheKey);
@@ -161,13 +185,23 @@ async function generatePredictiveSuggestions(conversationId, draftText, options 
   // Get recent conversation context (authorized messages only)
   const context = getRecentMessages(conversationId, userId, contextLimit());
 
-  // Generate Gemini suggestions
-  const suggestions = await geminiService.getPredictiveSuggestions(
+  // Phase 19H: per-user cooldown of 5 seconds (cache hits are not
+  // rate-limited).
+  if (withinUserCooldown(userId)) {
+    return [];
+  }
+
+  // Route through the multi-provider gateway (Gemini primary, consented
+  // fallbacks such as Groq/Ollama).
+  const suggestions = await aiGateway.generateSuggestion(
     draftText,
     context,
     tone,
-    { model: options.model }
+    options
   );
+  if (suggestions.length > 0) {
+    lastRequestAt[userId] = Date.now();
+  }
 
   // Cache the result
   if (suggestions.length > 0) {
@@ -208,16 +242,25 @@ async function generateSmartReplies(conversationId, incomingMessageText, options
     return cached;
   }
 
-  // Get recent context
-  const context = getRecentMessages(conversationId, userId, 3);
+  // Phase 19H: use the configured context limit (default 5).
+  const context = getRecentMessages(conversationId, userId, contextLimit());
 
-  // Generate Gemini smart replies
-  const replies = await geminiService.getSmartReplies(
+  // Phase 19H: per-user cooldown of 5 seconds (cache hits are not
+  // rate-limited).
+  if (withinUserCooldown(userId)) {
+    return [];
+  }
+
+  // Route through the multi-provider gateway.
+  const replies = await aiGateway.generateReply(
     incomingMessageText,
     context,
     tone,
-    { model: options.model }
+    options
   );
+  if (replies.length > 0) {
+    lastRequestAt[userId] = Date.now();
+  }
 
   // Cache the result (per-message)
   if (replies.length > 0) {
@@ -274,7 +317,8 @@ function clientConfig() {
     enabled: isEnabled(),
     debounceMs: debounceMs(),
     model: geminiService.getModel(),
-    aiAvailable: isEnabled() && geminiService.isAvailable() === true
+    aiAvailable: isEnabled() && geminiService.isAvailable() === true,
+    economicalMode: aiGateway.isEconomicalMode()
   };
 }
 

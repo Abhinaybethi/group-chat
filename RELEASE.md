@@ -159,3 +159,53 @@ module.exports = {
    CLI, or `~/.aws` profile. Live S3 upload/retrieval/cleanup not performed.
 3. **AI browser steps** — skipped in browser QA due to the quota; they need a
    working Gemini key.
+
+## 7. SQLite production readiness (Phase 19H)
+
+Engine: SQLite via `node:sqlite` (`DatabaseSync`). No architecture change.
+
+Verified on a fresh file-backed database (`createStore`):
+
+- **WAL mode** for file databases (`PRAGMA journal_mode = WAL`); in-memory
+  databases keep the default journal.
+- **Busy timeout**: `PRAGMA busy_timeout = 5000` (5 s) on the store connection.
+- **Foreign keys**: `PRAGMA foreign_keys = ON`.
+- **Conversation history index**: `idx_messages_convo_created` on
+  `messages(conversation_id, created_at)` (added in Phase 19H).
+- **Archive indexes**: `idx_archived_created_at`, `idx_archived_convo_created`,
+  `idx_archived_id`.
+- **Other indexes**: `idx_sessions_user`, `idx_sessions_expires`,
+  `idx_members_user`, partial unique indexes for direct keys and client
+  message ids.
+- **Transactional archive migration**: archiving runs in a single
+  transaction with rollback on failure (verified by the Phase 19G release
+  suite).
+- **Bounded pagination**: message/conversation listing clamps `limit` to a
+  maximum of 200 (default 50).
+
+### Backup and restoration procedure
+
+Use the SQLite CLI (or any tool with SQLite backup support) against the
+database file. The database uses WAL mode, so a backup must include the WAL
+sidecar files or use the online backup API.
+
+```bash
+# Online backup (recommended; consistent copy including WAL)
+sqlite3 /path/to/cove.sqlite ".backup '/path/to/cove-backup.sqlite'"
+
+# Offline backup (file copy is only complete when no writes are in flight;
+# prefer .backup above)
+cp /path/to/cove.sqlite /path/to/cove-copy.sqlite
+cp /path/to/cove.sqlite-wal /path/to/cove-copy.sqlite-wal 2>/dev/null || true
+cp /path/to/cove.sqlite-shm /path/to/cove-copy.sqlite-shm 2>/dev/null || true
+```
+
+Restore into an isolated test database first (verify with the test suite),
+then replace the live file:
+
+```bash
+sqlite3 /path/to/cove-restore.sqlite ".restore '/path/to/cove-backup.sqlite'"
+```
+
+Never restore over a live database without stopping the app and taking a
+fresh backup first.

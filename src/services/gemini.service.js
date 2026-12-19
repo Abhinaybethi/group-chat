@@ -212,6 +212,9 @@ function shutdownAI() {
  */
 const UNSAFE_CHARACTERS = /[<>&]/;
 
+/** Minimum draft length (Phase 19H: AI consumption optimization). */
+const MIN_DRAFT_LENGTH = 15;
+
 /**
  * Normalize and filter the raw suggestions returned by Gemini.
  * @param {*} list - raw model output
@@ -343,7 +346,7 @@ async function getPredictiveSuggestions(draftText, conversationContext, tone = '
   }
 
   // Validate input
-  if (!draftText || draftText.trim().length < 3) {
+  if (!draftText || draftText.trim().length < MIN_DRAFT_LENGTH) {
     return [];
   }
 
@@ -479,7 +482,7 @@ function buildSuggestionPrompt(draftText, conversationContext, tone) {
 
   // Build context summary - only include last 3 messages, non-attachment text
   const contextSummary = contextToLines(conversationContext)
-    .slice(-3)
+    .slice(-5)
     .join('\n');
 
   return `Suggest 3 next-word or phrase continuations (maximum 6 words each) for the following message draft.
@@ -519,7 +522,7 @@ function buildSmartReplyPrompt(incomingMessage, conversationContext, tone) {
 
   // Build context summary
   const contextSummary = contextToLines(conversationContext)
-    .slice(-3)
+    .slice(-5)
     .join('\n');
 
   return `Provide 3 short response alternatives (maximum 15 words each) for the following incoming message.
@@ -576,6 +579,8 @@ function extractRepliesFromText(text) {
 }
 
 module.exports = {
+  buildSuggestionPrompt,
+  buildSmartReplyPrompt,
   initializeAI,
   shutdownAI,
   isAvailable,
