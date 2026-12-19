@@ -1705,7 +1705,8 @@
   // Debounced predictive typing. Stale responses are discarded.
   // Phase 19H: economical mode (AI_ECONOMICAL_MODE) makes smart replies
   // on demand only instead of automatic for incoming messages.
-  let economicalMode = window.COVE_AI_ECONOMICAL_MODE === true;
+  let economicalMode = window.COVE_AI_ECONOMICAL_MODE === true ||
+    (typeof localStorage !== 'undefined' && localStorage.getItem('coveAiEconomicalMode') === 'true');
 
   function schedulePredictiveSuggestions() {
     if (predictTimer) clearTimeout(predictTimer);
