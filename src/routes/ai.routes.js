@@ -18,6 +18,39 @@ function createAiRouter(store) {
   // Bind the store used for membership checks and suggestion caching.
   aiSuggestions.setStore(store);
 
+  // Per-user request budget for the AI endpoints. The counter is consulted
+  // only after membership has been proven, so an outsider can never exhaust
+  // a member's quota.
+  const budget = new Map();
+  const BUDGET_LIMIT = aiSuggestions.rateLimitPerMinute();
+  const BUDGET_WINDOW_MS = 60 * 1000;
+
+  // Global budget. The Gemini free tier allows 15 generateContent requests
+  // per minute and model, so the application keeps itself below that ceiling
+  // even when several members are typing at the same time.
+  const GLOBAL_BUDGET_LIMIT = Math.min(BUDGET_LIMIT, 14);
+  let globalBudget = { count: 0, until: Date.now() + BUDGET_WINDOW_MS };
+
+  function consumeGlobalBudget() {
+    const now = Date.now();
+    if (now >= globalBudget.until) {
+      globalBudget = { count: 0, until: now + BUDGET_WINDOW_MS };
+    }
+    if (globalBudget.count >= GLOBAL_BUDGET_LIMIT) return false;
+    globalBudget.count += 1;
+    return true;
+  }
+
+  function consumeBudget(userId) {
+    const now = Date.now();
+    if (budget.size > 5000) budget.clear();
+    let record = budget.get(userId);
+    if (record && now >= record.until) { budget.delete(userId); record = null; }
+    if (record && record.count >= BUDGET_LIMIT) return false;
+    budget.set(userId, { count: record ? record.count + 1 : 1, until: record ? record.until : now + BUDGET_WINDOW_MS });
+    return true;
+  }
+
   router.use((req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
     const session = currentSession(req, store);
@@ -55,6 +88,14 @@ function createAiRouter(store) {
         ok: false,
         code: 'FORBIDDEN',
         error: 'Access denied to this conversation'
+      });
+    }
+
+    if (!consumeBudget(req.chatUser.id) || !consumeGlobalBudget()) {
+      return res.status(429).json({
+        ok: false,
+        code: 'RATE_LIMITED',
+        error: 'Too many AI requests, please retry shortly'
       });
     }
 
@@ -100,6 +141,14 @@ function createAiRouter(store) {
       });
     }
 
+    if (!consumeBudget(req.chatUser.id) || !consumeGlobalBudget()) {
+      return res.status(429).json({
+        ok: false,
+        code: 'RATE_LIMITED',
+        error: 'Too many AI requests, please retry shortly'
+      });
+    }
+
     try {
       const replies = await aiSuggestions.generateSmartReplies(
         conversationId,
@@ -129,7 +178,12 @@ function createAiRouter(store) {
       return res.json({
         ok: health.status === 'ok',
         status: health.status,
-        aiAvailable: health.aiAvailable
+        aiAvailable: health.aiAvailable,
+        enabled: health.enabled,
+        model: health.model,
+        modelSupported: health.modelSupported,
+        modelCheckError: health.modelCheckError,
+        availableModelCount: health.availableModelCount
       });
     } catch (error) {
       return res.status(500).json({
@@ -138,6 +192,11 @@ function createAiRouter(store) {
         error: 'Health check failed'
       });
     }
+  });
+
+  // GET /api/ai/config - non-secret settings the browser needs.
+  router.get('/config', (req, res) => {
+    return res.json({ ok: true, config: aiSuggestions.clientConfig() });
   });
 
   return router;

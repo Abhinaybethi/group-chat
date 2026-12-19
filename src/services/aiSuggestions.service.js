@@ -18,6 +18,62 @@ function setStore(store) {
   storeInstance = store;
 }
 
+/**
+ * Read a positive integer environment variable with a fallback.
+ * @param {string} name
+ * @param {number} fallback
+ * @returns {number}
+ */
+function readInt(name, fallback) {
+  const value = Number.parseInt(process.env[name], 10);
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+/**
+ * Master switch for AI suggestions. Enabled unless explicitly turned off.
+ * @returns {boolean}
+ */
+function isEnabled() {
+  const raw = process.env.AI_SUGGESTIONS_ENABLED;
+  if (raw === undefined || raw === null || raw === '') return true;
+  return !/^(0|false|no|off|disabled)$/i.test(String(raw).trim());
+}
+
+/**
+ * How many recent messages are sent to Gemini as context.
+ * @returns {number}
+ */
+function contextLimit() {
+  return readInt('AI_CONTEXT_LIMIT', 5);
+}
+
+/**
+ * How long a generated suggestion stays cached.
+ * @returns {number}
+ */
+function cacheTtlSeconds() {
+  return readInt('AI_CACHE_TTL_SECONDS', 120);
+}
+
+/**
+ * Debounce window the browser uses before asking for typing suggestions.
+ * @returns {number}
+ */
+function debounceMs() {
+  return readInt('AI_DEBOUNCE_MS', 600);
+}
+
+/**
+ * Maximum AI requests allowed per user per minute.
+ *
+ * The Gemini free tier allows 15 generateContent requests per minute and
+ * model, so the default stays below that ceiling. A paid tier can raise it.
+ * @returns {number}
+ */
+function rateLimitPerMinute() {
+  return readInt('AI_RATE_LIMIT_PER_MINUTE', 12);
+}
+
 /** Get cached suggestions */
 function getCachedSuggestion(key) {
   if (!storeInstance) return null;
@@ -31,7 +87,7 @@ function getCachedSuggestion(key) {
 }
 
 /** Set cached suggestions */
-function setCachedSuggestion(key, data, ttlSeconds = 120) {
+function setCachedSuggestion(key, data, ttlSeconds = cacheTtlSeconds()) {
   if (!storeInstance) return;
   try {
     storeInstance.setSuggestionCache(key, JSON.stringify(data), Date.now() + ttlSeconds * 1000);
@@ -51,7 +107,7 @@ function verifyConversationAccess(conversationId, userId) {
 }
 
 /** Get recent authorized messages from conversation */
-function getRecentMessages(conversationId, userId, limit = 5) {
+function getRecentMessages(conversationId, userId, limit = contextLimit()) {
   if (!storeInstance) return [];
   try {
     return storeInstance.listMessages(conversationId)
@@ -86,6 +142,10 @@ async function generatePredictiveSuggestions(conversationId, draftText, options 
     return [];
   }
 
+  if (!isEnabled()) {
+    return [];
+  }
+
   // Verify conversation membership
   if (!verifyConversationAccess(conversationId, userId)) {
     return [];
@@ -99,7 +159,7 @@ async function generatePredictiveSuggestions(conversationId, draftText, options 
   }
 
   // Get recent conversation context (authorized messages only)
-  const context = getRecentMessages(conversationId, userId, 5);
+  const context = getRecentMessages(conversationId, userId, contextLimit());
 
   // Generate Gemini suggestions
   const suggestions = await geminiService.getPredictiveSuggestions(
@@ -111,7 +171,7 @@ async function generatePredictiveSuggestions(conversationId, draftText, options 
 
   // Cache the result
   if (suggestions.length > 0) {
-    setCachedSuggestion(cacheKey, suggestions, 60); // 1 minute TTL for draft-dependent cache
+    setCachedSuggestion(cacheKey, suggestions, cacheTtlSeconds());
   }
 
   return suggestions;
@@ -129,6 +189,10 @@ async function generateSmartReplies(conversationId, incomingMessageText, options
   const userId = options.userId;
 
   if (!userId || !conversationId) {
+    return [];
+  }
+
+  if (!isEnabled()) {
     return [];
   }
 
@@ -155,9 +219,9 @@ async function generateSmartReplies(conversationId, incomingMessageText, options
     { model: options.model }
   );
 
-  // Cache the result (longer TTL - per-message)
+  // Cache the result (per-message)
   if (replies.length > 0) {
-    setCachedSuggestion(cacheKey, replies, 300); // 5 minutes TTL
+    setCachedSuggestion(cacheKey, replies, cacheTtlSeconds());
   }
 
   return replies;
@@ -180,11 +244,37 @@ function hashText(text) {
  */
 async function healthCheck() {
   if (!geminiService || typeof geminiService.getPredictiveSuggestions !== 'function') {
-    return { status: 'uninitialized', aiAvailable: false };
+    return { status: 'uninitialized', aiAvailable: false, enabled: isEnabled(), model: null };
   }
+  const enabled = isEnabled();
+  const configured = geminiService.isAvailable() === true;
+  let status = 'unavailable';
+  if (!enabled) status = 'disabled';
+  else if (configured) status = 'ok';
+  // The model-support answer is cached by the Gemini service, so this only
+  // costs one API call every ten minutes.
+  const support = await geminiService.getModelSupport();
   return {
-    status: 'ok',
-    aiAvailable: geminiService.isAvailable() === true
+    status,
+    aiAvailable: enabled && configured,
+    enabled,
+    configured,
+    model: geminiService.getModel(),
+    modelSupported: support.supported,
+    modelCheckError: support.error,
+    availableModelCount: support.availableModelCount
+  };
+}
+
+/**
+ * Non-secret client configuration for the chat UI.
+ */
+function clientConfig() {
+  return {
+    enabled: isEnabled(),
+    debounceMs: debounceMs(),
+    model: geminiService.getModel(),
+    aiAvailable: isEnabled() && geminiService.isAvailable() === true
   };
 }
 
@@ -193,5 +283,8 @@ module.exports = {
   generatePredictiveSuggestions,
   generateSmartReplies,
   healthCheck,
-  verifyConversationAccess
+  clientConfig,
+  verifyConversationAccess,
+  isEnabled,
+  rateLimitPerMinute
 };

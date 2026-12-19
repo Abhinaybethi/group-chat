@@ -161,6 +161,9 @@
     communityList.replaceChildren();
     communityMatches.forEach((c) => communityList.append(conversationButton(c)));
     $('communities-empty').hidden = communityMatches.length > 0;
+    // The sidebar was rebuilt, so the online/offline labels have to be
+    // painted again on the fresh buttons.
+    updatePresenceUI(active ? active.id : null);
   }
 
   function groupButton(c) {
@@ -537,13 +540,21 @@
     const incoming = mapped(message);
     const byId = chat.messages.findIndex((m) => m.id === incoming.id);
     if (byId !== -1) {
-      chat.messages[byId] = { ...chat.messages[byId], ...incoming, pending: false, failed: false };
+      const existing = chat.messages[byId];
+      chat.messages[byId] = { ...existing, ...incoming, pending: false, failed: false };
+      // A receipt may arrive before the send acknowledgement. Never let a
+      // weaker state overwrite a stronger one.
+      chat.messages[byId].delivered = Boolean(existing.delivered || incoming.delivered);
+      chat.messages[byId].read = Boolean(existing.read || incoming.read);
       return { changed: true, appended: false };
     }
     if (incoming.clientMessageId) {
       const pendingIndex = chat.messages.findIndex((m) => m.pending && m.clientMessageId && m.clientMessageId === incoming.clientMessageId);
       if (pendingIndex !== -1) {
-        chat.messages[pendingIndex] = { ...chat.messages[pendingIndex], ...incoming, pending: false, failed: false };
+        const existing = chat.messages[pendingIndex];
+        chat.messages[pendingIndex] = { ...existing, ...incoming, pending: false, failed: false };
+        chat.messages[pendingIndex].delivered = Boolean(existing.delivered || incoming.delivered);
+        chat.messages[pendingIndex].read = Boolean(existing.read || incoming.read);
         return { changed: true, appended: false };
       }
     }
@@ -610,6 +621,10 @@
       // The message is on screen: acknowledge delivery and, when the user has
       // read receipts enabled, mark it as read.
       acknowledgeMessage(chat, d.message, { delivered: true, read: allowReadReceipts });
+      // Offer smart replies for what the other participant just wrote.
+      if (user && d.message.userId !== user.id && d.message.messageType !== 'system') {
+        fetchSmartReplies(d.message.text);
+      }
     } else {
       list();
     }
@@ -671,13 +686,31 @@
     chat.joined = true;
     resize();
     status('Live connected');
+    // Tell the other members that this participant is online.
+    announcePresence(chat.id, 'online');
     return true;
   }
 
   async function leaveRoom(chat) {
     if (!chat || !socket || !socket.connected || !chat.joined) return;
     try { socket.emit('leave_room', { conversationId: chat.id }); } catch {}
+    announcePresence(chat.id, 'offline');
     chat.joined = false;
+  }
+
+  /**
+   * Report this user's presence for a conversation.
+   *
+   * The server relays the event to the other members, who use it to show the
+   * online/offline label next to the conversation.
+   */
+  function announcePresence(conversationId, status) {
+    if (!socket || !socket.connected || !conversationId) return;
+    try {
+      socket.emit('presence:update', { conversationId, status });
+    } catch {
+      // A presence update is best-effort and must never break the UI.
+    }
   }
 
   async function selectConversation(chatId, userInitiated) {
@@ -694,6 +727,7 @@
     active = chat;
     active.unread = 0;
     input.value = drafts.get(chat.id) || '';
+    closeArchivePanel();
     $('shell').classList.add('open');
     $('chat-name').setAttribute('tabindex', '-1');
     $('chat-name').focus();
@@ -786,10 +820,51 @@
     // Support both event names through the same ingestion path.
     socket.on('message.created', liveMessage);
     socket.on('new_message', liveMessage);
+    // Delivery and read receipts for the messages this user sent.
+    socket.on('message:receipt', onMessageReceipt);
+    // The user was added to a new conversation.
+    socket.on('conversation:added', onConversationAdded);
     // Presence and typing indicators.
     socket.on('presence:update', onPresenceUpdate);
     socket.on('typing:started', onTypingStarted);
     socket.on('typing:stopped', onTypingStopped);
+  }
+
+  /**
+   * Refresh the conversation list when the server reports that this user was
+   * added to a new group or community.
+   */
+  async function onConversationAdded(data) {
+    const conversation = data && data.conversation;
+    if (!conversation || !conversation.id) return;
+    try {
+      await loadConversations();
+      await loadGroups();
+      status('You were added to "' + (conversation.name || 'a new conversation') + '".');
+    } catch (e) {
+      // Non-fatal: the list refreshes on the next page load.
+    }
+  }
+
+  /**
+   * Apply a delivery or read receipt to one of the user's own messages.
+   *
+   * The receipt is broadcast by the server when a recipient acknowledges the
+   * message. Only outgoing messages are updated, so a receipt raised by a
+   * third member of a group never changes someone else's message.
+   */
+  function onMessageReceipt(data) {
+    if (!data || !data.conversationId || !data.messageId) return;
+    const chat = chats.find((c) => c.id === data.conversationId);
+    if (!chat) return;
+    const message = chat.messages.find((m) => m.id === data.messageId);
+    if (!message || !message.out) return;
+    if (data.delivered) message.delivered = true;
+    if (data.read) {
+      message.read = true;
+      message.delivered = true;
+    }
+    if (chat === active) render(nearBottom());
   }
 
   function makeClientMessageId() {
@@ -1304,6 +1379,106 @@
   $('message-search-input').addEventListener('input', (e) => runMessageSearch(e.target.value));
 
   // ---------------------------------------------------------------------------
+  // Archived history panel
+  //
+  // Messages older than the retention window are moved into the archive table
+  // by the server-side archive job. They stay readable for authorized members
+  // and are fetched newest-first with a (created_at, id) cursor, so the panel
+  // always reads chronologically from top to bottom.
+  // ---------------------------------------------------------------------------
+  const archiveState = { conversationId: null, cursor: null, hasMore: false, loading: false };
+
+  function closeArchivePanel() {
+    const panel = $('archive-panel');
+    if (!panel) return;
+    panel.hidden = true;
+    const btn = $('archive-btn');
+    if (btn) btn.setAttribute('aria-pressed', 'false');
+    archiveState.conversationId = null;
+    archiveState.cursor = null;
+    archiveState.hasMore = false;
+  }
+
+  async function toggleArchivePanel() {
+    const panel = $('archive-panel');
+    const btn = $('archive-btn');
+    if (!panel) return;
+    if (!panel.hidden) { closeArchivePanel(); return; }
+    const chat = active;
+    if (!chat) return;
+    panel.hidden = false;
+    btn.setAttribute('aria-pressed', 'true');
+    $('archive-list').replaceChildren();
+    $('archive-more').hidden = true;
+    $('archive-status').textContent = 'Loading archived messages…';
+    archiveState.conversationId = chat.id;
+    archiveState.cursor = null;
+    archiveState.hasMore = false;
+    await loadArchivedMessages(false);
+  }
+
+  async function loadArchivedMessages(append) {
+    const chat = active;
+    if (!chat || archiveState.loading) return;
+    if (archiveState.conversationId !== chat.id) {
+      archiveState.conversationId = chat.id;
+      archiveState.cursor = null;
+      archiveState.hasMore = false;
+      append = false;
+    }
+    archiveState.loading = true;
+    const status = $('archive-status');
+    try {
+      let path = '/api/chat/conversations/' + escId(chat.id) + '/archived-messages?limit=50';
+      if (append && archiveState.cursor) {
+        path += '&beforeCreatedAt=' + encodeURIComponent(archiveState.cursor.createdAt)
+          + '&beforeId=' + encodeURIComponent(archiveState.cursor.id || '');
+      }
+      const data = await api(path);
+      const messages = (data && data.messages) || [];
+      archiveState.hasMore = !!(data && data.hasMore);
+      const list = $('archive-list');
+      if (!append) list.replaceChildren();
+      if (!messages.length && !append) {
+        list.append(node('li', 'subtle', 'No archived messages for this conversation yet.'));
+      }
+      // Older pages are prepended so the panel reads oldest -> newest.
+      const items = messages.map((message) => archivedMessageItem(chat, message));
+      if (append) list.prepend(...items); else list.append(...items);
+      if (messages.length) {
+        const oldest = messages[0];
+        archiveState.cursor = { createdAt: oldest.at, id: oldest.id };
+      }
+      const total = data && typeof data.total === 'number' ? data.total : null;
+      status.textContent = total === null
+        ? (messages.length ? 'Showing archived messages.' : 'No archived messages.')
+        : (total + ' archived message' + (total === 1 ? '' : 's') + ' in this conversation.');
+      $('archive-more').hidden = !archiveState.hasMore;
+    } catch (err) {
+      status.textContent = 'Could not load archived messages.';
+    } finally {
+      archiveState.loading = false;
+    }
+  }
+
+  function archivedMessageItem(chat, message) {
+    const li = node('li', 'archive-item');
+    const head = node('div', 'archive-item-head');
+    head.append(node('strong', '', message.sender || 'Unknown'));
+    head.append(node('time', 'subtle', clock(message.at)));
+    li.append(head);
+    li.append(node('p', 'archive-item-text', message.text || ''));
+    if (message.attachment && message.attachment.s3ObjectKey) {
+      li.append(renderAttachment(chat, message));
+    }
+    return li;
+  }
+
+  $('archive-btn').addEventListener('click', toggleArchivePanel);
+  $('archive-close').addEventListener('click', closeArchivePanel);
+  $('archive-more').addEventListener('click', () => loadArchivedMessages(true));
+
+  // ---------------------------------------------------------------------------
   // Conversation information panel
   // ---------------------------------------------------------------------------
   async function toggleInfoPanel() {
@@ -1530,11 +1705,16 @@
   function schedulePredictiveSuggestions() {
     if (predictTimer) clearTimeout(predictTimer);
     const draft = input.value.trim();
-    if (!aiEnabled || !aiConsent || draft.length < 3) {
+    if (!aiEnabled || draft.length < 3) {
       clearAiSuggestions();
       return;
     }
-    predictTimer = setTimeout(() => { fetchPredictiveSuggestions(draft); }, 350);
+    predictTimer = setTimeout(async () => {
+      // The informed opt-in is requested once, the first time the feature is
+      // used. Without it no conversation text would ever reach Gemini.
+      if (!(await ensureAiConsent())) { clearAiSuggestions(); return; }
+      fetchPredictiveSuggestions(draft);
+    }, 350);
   }
 
   // Fetch predictive typing suggestions from backend
@@ -1561,7 +1741,8 @@
 
   // Fetch smart replies for an incoming message
   async function fetchSmartReplies(incomingMessageText) {
-    if (!aiEnabled || !aiConsent || !active || !user) return;
+    if (!aiEnabled || !active || !user) return;
+    if (!(await ensureAiConsent())) return;
     const token = ++smartReplyToken;
     const conversationId = active.id;
     try {

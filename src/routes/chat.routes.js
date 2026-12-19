@@ -82,6 +82,11 @@ function createChatRouter(store) {
       .slice(0, 100);
     const group = store.createGroupConversation(groupName, req.chatUser.id, memberIds);
     if (!group) return res.status(400).json({ ok: false, code: 'INVALID_CONVERSATION' });
+    // The new members have to learn about the group right away: without this
+    // notification they would only see it after a manual page reload.
+    req.app.locals.notifyUsers?.(memberIds, 'conversation:added', {
+      conversation: { id: group.id, name: group.name, type: 'group' }
+    });
     return res.status(201).json({ ok: true, group, conversation: group });
   });
 
@@ -106,6 +111,35 @@ function createChatRouter(store) {
   });
 
   router.get('/conversations/:id/messages', (req, res) => res.json({ ok: true, messages: store.listMessages(req.params.id) }));
+
+  // GET /api/chat/conversations/:id/archived-messages
+  // Messages older than the retention window are kept in the archive table.
+  // They stay readable for authorized members, with the same pagination
+  // cursor semantics as the active history.
+  router.get('/conversations/:id/archived-messages', (req, res) => {
+    const conversationId = req.params.id;
+    if (!store.hasConversation(conversationId)) {
+      return res.status(404).json({ ok: false, code: 'CHAT_NOT_FOUND' });
+    }
+    if (!store.canAccessConversation(conversationId, req.chatUser.id)) {
+      return res.status(403).json({ ok: false, code: 'FORBIDDEN' });
+    }
+    const parsedLimit = Number.parseInt(req.query.limit, 10);
+    const limit = Number.isFinite(parsedLimit) && parsedLimit > 0 ? Math.min(parsedLimit, 200) : 50;
+    const beforeCreatedAt = typeof req.query.beforeCreatedAt === 'string' && req.query.beforeCreatedAt
+      ? req.query.beforeCreatedAt
+      : null;
+    const beforeId = typeof req.query.beforeId === 'string' ? req.query.beforeId : null;
+    const before = beforeCreatedAt ? { createdAt: beforeCreatedAt, id: beforeId } : null;
+    const page = store.listArchivedMessages(conversationId, { limit, before });
+    return res.json({
+      ok: true,
+      messages: page.messages,
+      count: page.messages.length,
+      hasMore: page.hasMore,
+      total: store.countArchivedMessages(conversationId)
+    });
+  });
 
   router.post('/conversations/:id/messages', (req, res) => {
     const text = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
@@ -324,7 +358,8 @@ function createChatRouter(store) {
     if (!store.canAccessConversation(conversationId, req.chatUser.id)) {
       return res.status(403).json({ ok: false, code: 'FORBIDDEN' });
     }
-    const message = store.listMessages(conversationId).find((m) => m.id === messageId);
+    const message = store.listMessages(conversationId).find((m) => m.id === messageId)
+      || store.findArchivedMessage(conversationId, messageId);
     if (!message || !message.attachment || !message.attachment.s3ObjectKey) {
       return res.status(404).json({ ok: false, code: 'NO_ATTACHMENT' });
     }

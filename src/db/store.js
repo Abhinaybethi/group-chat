@@ -41,6 +41,12 @@ function createStore(filename = path.join(process.cwd(), 'data', 'cove.sqlite'))
   // Phase 19 migration: group administrator flag (non-destructive).
   try { db.exec('ALTER TABLE conversation_members ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0'); } catch (e) { if (!String(e.message).includes('duplicate column name')) throw e; }
 
+  // Phase 19G migration: delivery and read receipts (non-destructive).
+  // Without these columns the acknowledgement was written to a transient
+  // object and lost, so the sender never saw "Delivered" or "Read".
+  try { db.exec('ALTER TABLE messages ADD COLUMN delivered_at TEXT'); } catch (e) { if (!String(e.message).includes('duplicate column name')) throw e; }
+  try { db.exec('ALTER TABLE messages ADD COLUMN read_at TEXT'); } catch (e) { if (!String(e.message).includes('duplicate column name')) throw e; }
+
   // Phase 19: short-lived cache for Gemini suggestion results.
   db.exec([
     'CREATE TABLE IF NOT EXISTS suggestion_cache (',
@@ -78,7 +84,7 @@ function createStore(filename = path.join(process.cwd(), 'data', 'cove.sqlite'))
   const publicRooms = db.prepare("SELECT id,name,type FROM conversations WHERE type IN ('public','community') ORDER BY name");
   const room = db.prepare('SELECT id,name,type,direct_key FROM conversations WHERE id=?');
   const insertMessage = db.prepare('INSERT INTO messages (id,user_id,conversation_id,message,created_at,s3_object_key,original_filename,mime_type,file_size,client_message_id,message_type) VALUES (?,?,?,?,?,?,?,?,?,?,?)');
-  const history = db.prepare('SELECT m.id,m.user_id,m.message,m.created_at,m.client_message_id,m.s3_object_key,m.original_filename,m.mime_type,m.file_size,m.message_type,u.full_name FROM messages m JOIN users u ON u.id=m.user_id WHERE m.conversation_id=? ORDER BY m.created_at ASC,m.id ASC');
+  const history = db.prepare('SELECT m.id,m.user_id,m.message,m.created_at,m.client_message_id,m.s3_object_key,m.original_filename,m.mime_type,m.file_size,m.message_type,m.delivered_at,m.read_at,u.full_name FROM messages m JOIN users u ON u.id=m.user_id WHERE m.conversation_id=? ORDER BY m.created_at ASC,m.id ASC');
   const findMessageByClientId = db.prepare('SELECT m.id,m.user_id,m.message,m.created_at,m.client_message_id,m.s3_object_key,m.original_filename,m.mime_type,m.file_size,m.message_type,u.full_name FROM messages m JOIN users u ON u.id=m.user_id WHERE m.conversation_id=? AND m.user_id=? AND m.client_message_id=?');
   const insertUser = db.prepare('INSERT INTO users(id, full_name, email, phone, country, password_hash) VALUES (?, ?, ?, ?, ?, ?)');
   const byEmail = db.prepare('SELECT * FROM users WHERE email = ?');
@@ -134,6 +140,10 @@ function createStore(filename = path.join(process.cwd(), 'data', 'cove.sqlite'))
       sender: m.full_name,
       clientMessageId: m.client_message_id || null,
       messageType: m.message_type || 'text',
+      delivered: Boolean(m.delivered_at),
+      read: Boolean(m.read_at),
+      deliveredAt: m.delivered_at || null,
+      readAt: m.read_at || null,
       attachment: m.s3_object_key ? {
         s3ObjectKey: m.s3_object_key,
         originalFilename: m.original_filename || null,
@@ -395,6 +405,51 @@ function createStore(filename = path.join(process.cwd(), 'data', 'cove.sqlite'))
     },
     listMessages(id) { return history.all(id).map(mapMessage); },
 
+    /**
+     * Record that a message reached a recipient.
+     * The first delivery wins so the original timestamp is preserved.
+     * @param {string} messageId
+     * @returns {boolean} true when the state changed
+     */
+    markMessageDelivered(messageId) {
+      if (!messageId) return false;
+      const result = db.prepare(
+        'UPDATE messages SET delivered_at = ? WHERE id = ? AND delivered_at IS NULL'
+      ).run(new Date().toISOString(), messageId);
+      return result.changes > 0;
+    },
+
+    /**
+     * Record that a recipient read a message. Reading implies delivery.
+     * @param {string} messageId
+     * @returns {boolean} true when the state changed
+     */
+    markMessageRead(messageId) {
+      if (!messageId) return false;
+      const now = new Date().toISOString();
+      const result = db.prepare(
+        'UPDATE messages SET read_at = ?, delivered_at = COALESCE(delivered_at, ?) WHERE id = ? AND read_at IS NULL'
+      ).run(now, now, messageId);
+      return result.changes > 0;
+    },
+
+    /**
+     * Read the receipt state of one message.
+     * @param {string} messageId
+     * @returns {{delivered: boolean, read: boolean, deliveredAt: string|null, readAt: string|null}|null}
+     */
+    getMessageReceipt(messageId) {
+      if (!messageId) return null;
+      const row = db.prepare('SELECT delivered_at, read_at FROM messages WHERE id = ?').get(messageId);
+      if (!row) return null;
+      return {
+        delivered: Boolean(row.delivered_at),
+        read: Boolean(row.read_at),
+        deliveredAt: row.delivered_at || null,
+        readAt: row.read_at || null
+      };
+    },
+
     // Phase 19: suggestion cache accessors used by the AI suggestion service.
     getSuggestionCache(key) {
       const row = getSuggestionCacheRow.get(key, Date.now());
@@ -430,6 +485,10 @@ function createStore(filename = path.join(process.cwd(), 'data', 'cove.sqlite'))
         id, userId: user.id, text, at, sender: user.fullName,
         clientMessageId: normalizedClientId,
         messageType,
+        delivered: false,
+        read: false,
+        deliveredAt: null,
+        readAt: null,
         attachment: s3ObjectKey ? { s3ObjectKey, originalFilename, mimeType, fileSize, messageType } : null
       };
     },
@@ -459,16 +518,37 @@ function createStore(filename = path.join(process.cwd(), 'data', 'cove.sqlite'))
       }
     },
 
-    archiveElapsedMessages() {
-      const cutoff = new Date(Date.now() - (CHAT_ARCHIVE_RETENTION_HOURS || 24) * 3600 * 1000).toISOString();
-      const batchSize = CHAT_ARCHIVE_BATCH_SIZE || 1000;
+    /**
+     * Move messages older than the retention window into the archive table.
+     *
+     * The cursor is a composite (created_at, id) key so that batching can
+     * never skip a row whose UUID sorts before the previous row's id.
+     * The whole run is a single transaction: if any insert fails, nothing is
+     * removed from the active table.
+     */
+    archiveElapsedMessages(options = {}) {
+      const retentionHours = Number.parseInt(
+        options.retentionHours !== undefined
+          ? options.retentionHours
+          : process.env.CHAT_ARCHIVE_RETENTION_HOURS,
+        10
+      );
+      const hours = Number.isFinite(retentionHours) && retentionHours > 0 ? retentionHours : 24;
+      const parsedBatch = Number.parseInt(
+        options.batchSize !== undefined ? options.batchSize : process.env.CHAT_ARCHIVE_BATCH_SIZE,
+        10
+      );
+      const batchSize = Number.isFinite(parsedBatch) && parsedBatch > 0 ? parsedBatch : 1000;
+      const cutoff = new Date(Date.now() - hours * 3600 * 1000).toISOString();
       const archivedIds = [];
+      const alreadyArchived = [];
 
       // Begin transaction
       db.exec('BEGIN IMMEDIATE');
 
       try {
-        // Select eligible messages in batches
+        // Select eligible messages in batches using a composite cursor.
+        let lastCreatedAt = '';
         let lastId = '';
         let batchHasData = true;
 
@@ -477,47 +557,136 @@ function createStore(filename = path.join(process.cwd(), 'data', 'cove.sqlite'))
             SELECT m.id, m.user_id, m.conversation_id, m.message, m.message_type, m.created_at,
                    m.s3_object_key, m.original_filename, m.mime_type, m.file_size
             FROM messages m
-            WHERE m.created_at < ? AND m.id > ?
+            WHERE m.created_at < ?
+              AND (m.created_at, m.id) > (?, ?)
             ORDER BY m.created_at ASC, m.id ASC
             LIMIT ?
-          `).all(cutoff, lastId, batchSize);
+          `).all(cutoff, lastCreatedAt, lastId, batchSize);
 
           if (rows.length === 0) {
             batchHasData = false;
             break;
           }
 
-          // Insert each message into ArchivedChat
+          // Insert each message into ArchivedChat. A row that is already
+          // archived is left untouched so repeated runs never duplicate it.
           for (const row of rows) {
-            db.prepare(
-              'INSERT INTO ArchivedChat (id, user_id, conversation_id, message, message_type, created_at, s3_object_key, original_filename, mime_type, file_size, archivedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            const result = db.prepare(
+              'INSERT OR IGNORE INTO ArchivedChat (id, user_id, conversation_id, message, message_type, created_at, s3_object_key, original_filename, mime_type, file_size, archivedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
             ).run(row.id, row.user_id, row.conversation_id, row.message, row.message_type, row.created_at,
                   row.s3_object_key, row.original_filename, row.mime_type, row.file_size, new Date().toISOString());
-            archivedIds.push(row.id);
+            if (result && result.changes > 0) archivedIds.push(row.id);
+            else alreadyArchived.push(row.id);
           }
 
-          // Update lastId for next batch pagination
-          lastId = rows[rows.length - 1].id;
+          // Advance the composite cursor for the next batch.
+          const last = rows[rows.length - 1];
+          lastCreatedAt = last.created_at;
+          lastId = last.id;
         }
 
         // Verify archived records count
         const verifyCount = archivedIds.length;
 
         // Delete only successfully archived message IDs from active table
-        if (archivedIds.length > 0) {
-          const placeholders = archivedIds.map(() => '?').join(',');
-          db.prepare(`DELETE FROM messages WHERE id IN (${placeholders})`).run(...archivedIds);
+        const removable = archivedIds.concat(alreadyArchived);
+        if (removable.length > 0) {
+          const placeholders = removable.map(() => '?').join(',');
+          db.prepare(`DELETE FROM messages WHERE id IN (${placeholders})`).run(...removable);
         }
 
         // Commit transaction
         db.exec('COMMIT');
 
-        return { archivedCount: archivedIds.length, deletedCount: archivedIds.length, cutoff, verifyCount };
+        return {
+          archivedCount: archivedIds.length,
+          deletedCount: removable.length,
+          skippedCount: alreadyArchived.length,
+          cutoff,
+          retentionHours: hours,
+          batchSize,
+          verifyCount
+        };
       } catch (error) {
         // Rollback on any failure
         try { db.exec('ROLLBACK'); } catch {}
         throw error;
       }
+    },
+
+    /**
+     * Read archived messages for a conversation.
+     *
+     * The newest page is returned first and each page is ordered
+     * chronologically, so a caller can keep walking backwards through the
+     * archive with the `before` cursor.
+     *
+     * @param {string} conversationId
+     * @param {{limit?: number, before?: {createdAt?: string, id?: string}}} [options]
+     * @returns {{messages: Array<Object>, hasMore: boolean}}
+     */
+    listArchivedMessages(conversationId, options = {}) {
+      if (!conversationId) return { messages: [], hasMore: false };
+      const parsedLimit = Number.parseInt(options.limit, 10);
+      const limit = Number.isFinite(parsedLimit) && parsedLimit > 0 ? Math.min(parsedLimit, 200) : 50;
+      const beforeCreatedAt = options.before && typeof options.before.createdAt === 'string'
+        ? options.before.createdAt
+        : null;
+      const beforeId = options.before && typeof options.before.id === 'string'
+        ? options.before.id
+        : null;
+
+      // "before" means strictly older than the cursor. One extra row is
+      // fetched so the caller learns whether older messages still exist.
+      const rows = beforeCreatedAt
+        ? db.prepare(`
+            SELECT a.id, a.user_id, a.conversation_id, a.message, a.message_type, a.created_at,
+                   a.s3_object_key, a.original_filename, a.mime_type, a.file_size, u.full_name
+            FROM ArchivedChat a JOIN users u ON u.id = a.user_id
+            WHERE a.conversation_id = ? AND (a.created_at, a.id) < (?, ?)
+            ORDER BY a.created_at DESC, a.id DESC
+            LIMIT ?
+          `).all(conversationId, beforeCreatedAt, beforeId || '', limit + 1)
+        : db.prepare(`
+            SELECT a.id, a.user_id, a.conversation_id, a.message, a.message_type, a.created_at,
+                   a.s3_object_key, a.original_filename, a.mime_type, a.file_size, u.full_name
+            FROM ArchivedChat a JOIN users u ON u.id = a.user_id
+            WHERE a.conversation_id = ?
+            ORDER BY a.created_at DESC, a.id DESC
+            LIMIT ?
+          `).all(conversationId, limit + 1);
+
+      const hasMore = rows.length > limit;
+      const page = rows.slice(0, limit).reverse();
+      return { messages: page.map(mapMessage), hasMore };
+    },
+
+    /**
+     * Find one archived message by id inside a conversation.
+     * @param {string} conversationId
+     * @param {string} messageId
+     * @returns {Object|null}
+     */
+    findArchivedMessage(conversationId, messageId) {
+      if (!conversationId || !messageId) return null;
+      const row = db.prepare(`
+        SELECT a.id, a.user_id, a.conversation_id, a.message, a.message_type, a.created_at,
+               a.s3_object_key, a.original_filename, a.mime_type, a.file_size, u.full_name
+        FROM ArchivedChat a JOIN users u ON u.id = a.user_id
+        WHERE a.conversation_id = ? AND a.id = ?
+      `).get(conversationId, messageId);
+      return row ? mapMessage(row) : null;
+    },
+
+    /**
+     * Count the archived messages of a conversation.
+     * @param {string} conversationId
+     * @returns {number}
+     */
+    countArchivedMessages(conversationId) {
+      if (!conversationId) return 0;
+      const row = db.prepare('SELECT COUNT(*) AS n FROM ArchivedChat WHERE conversation_id = ?').get(conversationId);
+      return row ? row.n : 0;
     },
 
     close() { db.close(); }

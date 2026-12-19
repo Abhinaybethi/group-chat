@@ -671,6 +671,72 @@ describe('Phase 19F — real-time reliability', () => {
     const read = await emitAck(socketA, 'message:read', { messageId, conversationId });
     expect(read.ok).toBe(true);
   });
+
+  test('a read receipt is persisted and broadcast to the sender', async () => {
+    // The receipt used to be written to a transient object, so the sender
+    // never saw "Delivered" or "Read" in the UI.
+    const socketA = await connect(a.cookie);
+    const socketB = await connect(b.cookie);
+    await emitAck(socketA, 'join_room', { conversationId });
+    await emitAck(socketB, 'join_room', { conversationId });
+
+    const sent = await postJson('/api/chat/conversations/' + conversationId + '/messages', a.cookie, {
+      message: 'Please read this one', clientMessageId: 'receipt-2'
+    });
+    const messageId = sent.body.message.id;
+
+    // The sender listens for the receipt broadcast.
+    const receipt = once(socketA, 'message:receipt', 4000);
+    await emitAck(socketB, 'message:read', { messageId, conversationId });
+    const payload = await receipt;
+    expect(payload.messageId).toBe(messageId);
+    expect(payload.conversationId).toBe(conversationId);
+    expect(payload.status).toBe('read');
+    expect(payload.read).toBe(true);
+
+    // The state survives a reload.
+    const history = await getJson('/api/chat/conversations/' + conversationId + '/messages', a.cookie);
+    const message = history.body.messages.find((m) => m.id === messageId);
+    expect(message.read).toBe(true);
+    expect(message.delivered).toBe(true);
+    expect(message.readAt).toBeTruthy();
+  });
+
+  test('a new group member is notified without a page reload', async () => {
+    // The member used to find the group only after a manual refresh.
+    const socketB = await connect(b.cookie);
+    // The listener has to be attached before the request is sent: the
+    // notification arrives as soon as the group is created.
+    const added = once(socketB, 'conversation:added', 5000);
+    const created = await postJson('/api/chat/conversations/group', a.cookie, {
+      groupName: 'Notify Crew ' + Date.now(),
+      members: [b.user.id]
+    });
+    expect(created.status).toBe(201);
+    const groupId = created.body.group.id;
+
+    const payload = await added;
+    expect(payload.conversation.id).toBe(groupId);
+    expect(payload.conversation.type).toBe('group');
+
+    // The notification really points at a conversation the member can open.
+    const groups = await getJson('/api/chat/groups', b.cookie);
+    expect(groups.body.groups.map((g) => g.id)).toContain(groupId);
+  });
+
+  test('an online member reports presence to the conversation', async () => {
+    const socketA = await connect(a.cookie);
+    const socketB = await connect(b.cookie);
+    await emitAck(socketA, 'join_room', { conversationId });
+    await emitAck(socketB, 'join_room', { conversationId });
+
+    const presence = once(socketA, 'presence:update', 5000);
+    await emitAck(socketB, 'presence:update', { conversationId, status: 'online' });
+    const payload = await presence;
+    expect(payload.userId).toBe(b.user.id);
+    expect(payload.status).toBe('online');
+    expect(payload.conversationId).toBe(conversationId);
+  });
 });
 
 // ---------------------------------------------------------------------------

@@ -37,7 +37,7 @@ function createApp(options = {}) {
   // Initialize the Gemini client when an API key is configured. Without a key
   // the AI endpoints stay mounted and simply return empty suggestion lists.
   if (process.env.GEMINI_API_KEY) {
-    geminiService.initializeAI(process.env.GEMINI_API_KEY, process.env.GEMINI_MODEL || 'gemini-2.0-flash');
+    geminiService.initializeAI(process.env.GEMINI_API_KEY, process.env.GEMINI_MODEL || geminiService.DEFAULT_MODEL);
   }
   return app;
 }

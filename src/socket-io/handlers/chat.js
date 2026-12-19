@@ -32,6 +32,31 @@ function registerChatHandlers(socket, store, broadcast, middleware) {
     conversations: conversations.map((conversation) => conversation.id)
   });
 
+  // Conversations this connection currently listens to. Socket.IO clears
+  // `socket.rooms` before the "disconnect" event fires, so the set is kept
+  // here to be able to announce the departure.
+  const joinedConversations = new Set();
+
+  // When the connection drops, the other members must learn that this
+  // participant is no longer online. Without this the label would keep
+  // claiming "Online" until the page is reloaded.
+  socket.on('disconnect', () => {
+    if (typeof broadcast !== 'function') return;
+    for (const conversationId of joinedConversations) {
+      try {
+        broadcast(conversationId, {
+          type: 'presence',
+          userId: socket.data.userId,
+          status: 'offline',
+          timestamp: new Date().toISOString()
+        });
+      } catch {
+        // A presence update is best-effort.
+      }
+    }
+    joinedConversations.clear();
+  });
+
   function handleGroupJoin(payload, ack) {
     const reply = ackOf(ack);
     const session = requireSession(socket, store);
@@ -51,6 +76,7 @@ function registerChatHandlers(socket, store, broadcast, middleware) {
       return reply({ ok: false, code: 'FORBIDDEN' });
     }
     socket.join(roomName(groupId));
+    joinedConversations.add(groupId);
     reply({ ok: true, groupId });
   }
 
@@ -70,6 +96,7 @@ function registerChatHandlers(socket, store, broadcast, middleware) {
     }
     // Leaving the active room only stops realtime delivery to this socket.
     socket.leave(roomName(groupId));
+    joinedConversations.delete(groupId);
     reply({ ok: true, groupId });
   }
 
@@ -141,6 +168,7 @@ function registerChatHandlers(socket, store, broadcast, middleware) {
       }
     }
     socket.join(roomName(conversationId));
+    joinedConversations.add(conversationId);
     reply({ ok: true, conversationId });
   }
 
@@ -160,6 +188,7 @@ function registerChatHandlers(socket, store, broadcast, middleware) {
     }
     // Leaving the active room only stops realtime delivery to this socket.
     socket.leave(roomName(conversationId));
+    joinedConversations.delete(conversationId);
     reply({ ok: true, conversationId });
   }
 
@@ -346,9 +375,22 @@ function registerChatHandlers(socket, store, broadcast, middleware) {
     if (!msg) {
       return reply({ ok: false, code: 'MESSAGE_NOT_FOUND' });
     }
-    msg.delivered = true;
-    msg.deliveredAt = new Date().toISOString();
-    reply({ ok: true, messageId, conversationId, delivered: true });
+    // The acknowledgement must survive the request: it is persisted so a
+    // reload shows the same state, and broadcast so the sender's open tab
+    // updates without a refresh.
+    const changed = store.markMessageDelivered(messageId);
+    const receipt = store.getMessageReceipt(messageId);
+    if (typeof broadcast === 'function') {
+      broadcast(conversationId, {
+        type: 'receipt',
+        messageId,
+        status: 'delivered',
+        delivered: receipt ? receipt.delivered : true,
+        read: receipt ? receipt.read : false,
+        by: session.user.id
+      });
+    }
+    reply({ ok: true, messageId, conversationId, delivered: true, changed });
   });
 
   // Message read receipt
@@ -370,10 +412,19 @@ function registerChatHandlers(socket, store, broadcast, middleware) {
     if (!msg) {
       return reply({ ok: false, code: 'MESSAGE_NOT_FOUND' });
     }
-    msg.read = true;
-    msg.readAt = new Date().toISOString();
-    msg.delivered = true;
-    reply({ ok: true, messageId, conversationId, read: true });
+    const changed = store.markMessageRead(messageId);
+    const receipt = store.getMessageReceipt(messageId);
+    if (typeof broadcast === 'function') {
+      broadcast(conversationId, {
+        type: 'receipt',
+        messageId,
+        status: 'read',
+        delivered: receipt ? receipt.delivered : true,
+        read: receipt ? receipt.read : true,
+        by: session.user.id
+      });
+    }
+    reply({ ok: true, messageId, conversationId, read: true, changed });
   });
 }
 

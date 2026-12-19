@@ -50,6 +50,9 @@ function createBroadcast(io, store) {
       if (event.type === 'presence') eventName = 'presence:update';
       else if (event.type === 'typing') {
         eventName = event.status === 'stopped' ? 'typing:stopped' : 'typing:started';
+      } else if (event.type === 'receipt') {
+        // Delivery / read receipts let the sender see the state live.
+        eventName = 'message:receipt';
       }
       target.emit(eventName, { ...event, conversationId });
       return;

@@ -4,7 +4,7 @@ const { createBroadcast } = require('./broadcast');
 const { disconnectSession, startSessionSweep } = require('./lifecycle');
 const { registerChatHandlers } = require('./handlers/chat');
 const { currentSession } = require('../auth/session');
-const { allowRequest } = require('./middleware');
+const { allowRequest, userRoomName } = require('./middleware');
 
 /**
  * Attach the single Socket.IO server to the existing HTTP server.
@@ -55,6 +55,22 @@ function attachLive(server, app) {
 
   const broadcast = createBroadcast(io, store);
 
+  /**
+   * Send a targeted event to a set of users through their personal rooms.
+   *
+   * Used for events that concern one person rather than a conversation, for
+   * example "you were added to a group". The personal room is joined by every
+   * authenticated connection, so the event arrives even when the user has no
+   * conversation open.
+   */
+  const notifyUsers = (userIds, eventName, payload) => {
+    const ids = Array.isArray(userIds) ? userIds : [userIds];
+    for (const userId of ids) {
+      if (typeof userId !== 'string' || !userId) continue;
+      io.to(userRoomName(userId)).emit(eventName, payload);
+    }
+  };
+
   // Phase 13: helper object passed to chat handlers for room-key validation.
   const middleware = {
     generateRoomId: require('./utils/roomId').generateRoomId
@@ -67,16 +83,19 @@ function attachLive(server, app) {
 
   app.locals.broadcastMessage = broadcast;
   app.locals.disconnectSession = disconnect;
+  app.locals.notifyUsers = notifyUsers;
 
   let closed = false;
   const handle = {
     io,
     broadcast,
+    notifyUsers,
     disconnectSession: disconnect,
     close(callback) {
       stopSessionSweep();
       delete app.locals.broadcastMessage;
       delete app.locals.disconnectSession;
+      delete app.locals.notifyUsers;
       delete app.locals.socketIO;
       if (closed) {
         if (callback) callback();

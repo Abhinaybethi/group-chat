@@ -1,0 +1,161 @@
+# Release Preparation — Cove (Phase 19G)
+
+Status: **release verified locally; not deployed to AWS** (as required).
+Commit: `fix(cove): complete final integration and release verification`
+
+## 1. Startup command
+
+```bash
+npm start          # node server.js
+```
+
+Server listens on `PORT` (default 3000) at `HOST` (default `127.0.0.1`).
+
+## 2. Environment variables
+
+`.env` is gitignored and must never be committed; `.env.example` is the sanitized
+template. Shell/PM2 env vars always win over `.env`.
+
+| Variable | Purpose | Default / example |
+| --- | --- | --- |
+| `PORT` | HTTP listen port | 3000 |
+| `HOST` | bind host | 127.0.0.1 |
+| `DATABASE_PATH` | SQLite file (or `:memory:`) | `./data/cove.sqlite` |
+| `GEMINI_API_KEY` | Google Gemini API key (secret) | required for AI |
+| `GEMINI_MODEL` | model id | `gemini-3.5-flash-lite` |
+| `AI_SUGGESTIONS_ENABLED` | enable AI suggestion features | true |
+| `AI_DEBOUNCE_MS` | debounce for predictive suggestions | 600 |
+| `AI_CONTEXT_LIMIT` | recent messages sent as AI context | 5 |
+| `AI_CACHE_TTL_SECONDS` | suggestion cache TTL | 120 |
+| `AI_REQUEST_TIMEOUT_MS` | per-request timeout | 5000 |
+| `AI_REQUEST_ATTEMPTS` | retry attempts for transient errors | 2 |
+| `AI_RATE_LIMIT_PER_MINUTE` | per-user AI rate limit | 12 (global cap 14: free tier allows 15 req/min/model) |
+| `CHAT_ARCHIVE_ENABLED` | opt-in archive job | false (true to enable) |
+| `CHAT_ARCHIVE_CRON` | cron expression | `0 0 0 * * *` |
+| `CHAT_ARCHIVE_TIMEZONE` | archive job timezone | `Asia/Kolkata` |
+| `CHAT_ARCHIVE_RETENTION_HOURS` | archive retention | 24 |
+| `CHAT_ARCHIVE_BATCH_SIZE` | rows per archive batch | 1000 |
+| `AWS_S3_BUCKET`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | S3 mode (secret) | unset → local storage fallback |
+| `MEDIA_MAX_FILE_SIZE_MB`, `MEDIA_URL_EXPIRY_SECONDS` | media limits | 25 / 900 |
+
+Env loading is done by the explicit parser in `src/config/env.js`, wired in
+`server.js` before anything reads `process.env`.
+
+## 3. Database
+
+Engine: **SQLite via `node:sqlite`** (`DatabaseSync`, built into Node >= 22.13).
+
+Migrations are non-destructive and idempotent, run at store creation:
+`CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS` plus guarded
+`ALTER TABLE ... ADD COLUMN` (duplicate-column errors are ignored).
+No external migration tool is required; a fresh database gets all schema
+automatically.
+
+## 4. PM2 config sketch (not applied — no AWS deployment)
+
+```js
+// pm2.config.js
+module.exports = {
+  apps: [{
+    name: 'cove',
+    script: 'server.js',
+    env: {
+      NODE_ENV: 'production',
+      PORT: 3000,
+      // GEMINI_API_KEY, AWS_S3_* etc. must be set here or in an env file,
+      // never in the repo
+    },
+    // listen on 0.0.0.0 when deploying behind a proxy; cookies must then
+    // rely on HTTPS (NODE_ENV=production requires HTTPS for Secure cookies)
+  }]
+};
+```
+
+## 5. Verification results
+
+### Gemini (live API)
+- Authoritative paced run (recorded earlier; the free tier quota is now
+  exhausted — current upstream returns 503 "high demand" / 429
+  RESOURCE_EXHAUSTED). Do not retry live calls now.
+- Model used: `gemini-3.5-flash-lite` (all retired models 404 for this key);
+  `modelSupported: true`, `availableModelCount: 30`.
+- Predictive drafts: **5/5 real content** (each ≤15 words, all distinct).
+- Smart replies: **5/5 real content** (each ≤6 words, all distinct).
+- Latency (paced run): predictive min 833 ms / max 8548 ms; smart replies
+  min 1052 ms / max 4320 ms; overall p50 1550 ms.
+- Failure resilience: with a wrong model, health still answers, AI endpoints
+  return 200 with empty arrays, REST send returns 201, live socket delivery
+  and history work.
+
+### AI latency and limits
+- Timeout 5000 ms, 2 attempts, retry delay 1000 ms; only transient upstream
+  errors (abort/timeout/429/5xx/unavailable/high demand/resource exhausted)
+  are retried.
+- Rate limits: per-user `AI_RATE_LIMIT_PER_MINUTE` (default 12) plus a global
+  per-minute cap of 14 (free tier caps at 15 req/min/model).
+
+### AWS S3 readiness
+- Report: `storageMode: local`, `s3Enabled: false`.
+- Missing configuration (exactly): `AWS_S3_BUCKET`, `AWS_REGION`,
+  `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`.
+- Local fallback verified end to end: upload ok, bytes match, authorized
+  `/api/chat/media/...` URL, cleanup ok (test file deleted). Required IAM
+  permissions for a real bucket (GetObject/PutObject/DeleteObject/GetObject
+  for presigned reads) and bucket requirements are documented; no AWS
+  resources were created (no paid resources without approval).
+
+### Chat archive
+- Isolation: archiving ran against a dedicated test database.
+- Implementation: env-driven config with `retentionHours`/`batchSize`
+  overrides; composite `(created_at, id)` cursor; `INSERT OR IGNORE`
+  idempotency; single transaction with rollback; media URL support.
+- REST: `GET /api/chat/conversations/:id/archived-messages` (membership
+  enforced) and `listArchivedMessages()` returns `{messages, hasMore}`;
+  UI archive panel (`#archive-btn`, `#archive-panel`, `#archive-list`,
+  `#archive-more`).
+- 19 new archive/env/model tests in `tests/release.test.js`.
+
+### Browser QA (3 independent Chrome contexts)
+- 29/29 checks pass in `QA_SKIP_AI=1` mode; the two Gemini UI steps are
+  replaced by explicit skip records because the free tier quota is
+  exhausted.
+- Non-AI coverage: signup per context, A↔B discovery, live messaging,
+  typing indicator, read receipts (Read state shown), presence (online
+  label), private group with B+C, group delivery to all members,
+  non-member 403, image/video/audio/document attachments render
+  (video/audio readyState=4), live attachment delivery, settings persist
+  after reload, mobile layout (390×844) + back button, logout terminates
+  socket, session invalid after logout, no console errors.
+- 10 screenshots in
+  `C:\Users\abhin\AppData\Local\Temp\opencode\opencode\cove-19g-shots`
+  (AI screenshots absent because AI steps were skipped).
+- Browser harness updated: `QA_SKIP_AI=1` skips Gemini-dependent steps;
+  JS dialogs auto-dismissed; CDP send timeout 20 s.
+
+### Security / secrets
+- `.env` is ignored (`git check-ignore -v .env`) and the live key was moved
+  out of Git; `.env.example` is secret-free (no `AIza…`/`AQ.…` patterns).
+- No API key patterns in `public/` or `views/`.
+- Session cookies: `httpOnly: true`, `sameSite: 'strict'`.
+- Read receipts and presence bugs found this phase were genuinely broken
+  (server wrote to a transient object, client never emitted presence) and
+  are fixed; new group members now see newly created groups
+  (`conversation:added`).
+
+### Regression suite
+- Full suite (single final run): **134 passed, 9 suites** (baseline 112/8 +
+  22 new: 19 release tests + 3 e2e tests).
+- All modified JS files syntax-check clean (43 files).
+
+## 6. Remaining blockers
+
+1. **Gemini live key quota exhausted** — free tier caps at 15 req/min/model
+   (429 RESOURCE_EXHAUSTED / 503 high demand). Recorded live results above
+   are authoritative; rotating the key is a user action. The key still
+   exists in Git history (commits `0198c8f`, `17d443c`, `697767c`,
+   `821fbcd`) and must be revoked/rotated on Google's side.
+2. **AWS S3 not configured** — missing `AWS_S3_BUCKET`, `AWS_REGION`,
+   `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`; no credentials, bucket,
+   CLI, or `~/.aws` profile. Live S3 upload/retrieval/cleanup not performed.
+3. **AI browser steps** — skipped in browser QA due to the quota; they need a
+   working Gemini key.
