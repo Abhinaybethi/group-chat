@@ -299,7 +299,21 @@ function registerChatHandlers(socket, store, broadcast, middleware) {
     reply({ ok: true });
   });
 
-  // Typing indicators
+  // Typing indicators (ephemeral; never persisted). Identity comes from the
+  // authenticated session only, never from client payload.
+  const typingState = new Map(); // conversationId -> last emit ms
+
+  function emitTyping(conversationId, session, status) {
+    if (typeof broadcast !== 'function') return;
+    broadcast(conversationId, {
+      type: 'typing',
+      userId: session.user.id,
+      userName: session.user.fullName || 'Someone',
+      status,
+      timestamp: new Date().toISOString()
+    });
+  }
+
   socket.on('typing:started', (payload, ack) => {
     const reply = ackOf(ack);
     const session = requireSession(socket, store);
@@ -308,27 +322,16 @@ function registerChatHandlers(socket, store, broadcast, middleware) {
       return socket.disconnect(true);
     }
     const { conversationId } = payload || {};
-    if (conversationId) {
-      const conv = store.getConversation(conversationId);
-      if (conv && store.canAccessConversation(conversationId, session.user.id)) {
-        // Rate limit: prevent flooding
-        if (socket.typingLastTime) {
-          const now = Date.now();
-          if (now - socket.typingLastTime < 1000) {
-            return reply({ ok: true }); // Throttled
-          }
-        }
-        socket.typingLastTime = Date.now();
-        if (typeof broadcast === 'function') {
-          broadcast(conversationId, {
-            type: 'typing',
-            userId: session.user.id,
-            status: 'typing',
-            timestamp: new Date().toISOString()
-          });
-        }
-      }
+    if (!conversationId || !store.canAccessConversation(conversationId, session.user.id)) {
+      return reply({ ok: true });
     }
+    const now = Date.now();
+    const last = typingState.get(conversationId) || 0;
+    if (now - last < 1000) {
+      return reply({ ok: true }); // Throttled per conversation.
+    }
+    typingState.set(conversationId, now);
+    emitTyping(conversationId, session, 'typing');
     reply({ ok: true });
   });
 
@@ -340,20 +343,31 @@ function registerChatHandlers(socket, store, broadcast, middleware) {
       return socket.disconnect(true);
     }
     const { conversationId } = payload || {};
-    if (conversationId) {
-      const conv = store.getConversation(conversationId);
-      if (conv && store.canAccessConversation(conversationId, session.user.id)) {
-        if (typeof broadcast === 'function') {
-          broadcast(conversationId, {
-            type: 'typing',
-            userId: session.user.id,
-            status: 'stopped',
-            timestamp: new Date().toISOString()
-          });
-        }
-      }
+    if (!conversationId || !store.canAccessConversation(conversationId, session.user.id)) {
+      return reply({ ok: true });
     }
+    typingState.delete(conversationId);
+    emitTyping(conversationId, session, 'stopped');
     reply({ ok: true });
+  });
+
+  // Clear typing on disconnect so other clients don't show a stuck indicator.
+  socket.on('disconnect', () => {
+    if (typeof broadcast !== 'function') return;
+    const sessionUser = socket.data && socket.data.user;
+    if (!sessionUser) return;
+    for (const conversationId of typingState.keys()) {
+      try {
+        broadcast(conversationId, {
+          type: 'typing',
+          userId: sessionUser.id,
+          userName: sessionUser.fullName || 'Someone',
+          status: 'stopped',
+          timestamp: new Date().toISOString()
+        });
+      } catch { /* best effort */ }
+    }
+    typingState.clear();
   });
 
   // Message delivered receipt

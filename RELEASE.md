@@ -209,3 +209,34 @@ sqlite3 /path/to/cove-restore.sqlite ".restore '/path/to/cove-backup.sqlite'"
 
 Never restore over a live database without stopping the app and taking a
 fresh backup first.
+
+## 8. Phase 20C — UI/real-time hotfix (partial, local)
+
+Commit: pending (this phase).
+
+### Root causes fixed
+- **Composer near top / large unused area below composer**: `.timeline` had no layout rules (no `flex:1`, no `min-height:0`, no overflow). Result: timeline collapsed to content height, composer followed near the top, remaining space sat below the composer. Fixed by making `.timeline` the flexible scroll container and keeping `.composer` anchored at the bottom of the chat column.
+- **Messages rendered as unstyled plain text**: `.timeline`, `.message-row`, `.date`, `.bubble`, `.sender` had no CSS rules. Added explicit message layout/bubble styles (incoming left, outgoing right) using the Cove dark palette.
+- **Typing indicator always visible**: `.typing-indicator` was `display:inline-flex` in CSS, overriding the HTML `hidden` attribute. Fixed with `[hidden]{display:none !important}` and `.typing-indicator[hidden]` guard.
+- **Typing indicator showed no participant name**: client rendered static text ("is typing…"). Server now includes authenticated `userName` in typing events; client resolves/displays actual names (direct-chat participant name; supports multiple typers).
+- **Typing state leaked/stuck across conversations**: indicator is scoped to active conversation id, auto-expires (5s), cleared on conversation switch, on disconnect, and server emits typing-stopped on disconnect.
+- **Sidebar spacing / email input truncation / native scrollbars / header crowding**: compacted sidebar spacing, kept `min-width:0` flex inputs, added subtle scrollbar styling, made header wrap on narrow widths.
+
+### S3 credential integration
+- `src/services/s3.service.js` now uses the AWS SDK default credential provider chain when static keys are not configured (supports EC2 IAM role / IMDSv2). Static `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` are only used when both are explicitly provided (local dev).
+- Added `MEDIA_STORAGE_MODE=auto|s3|local` (default auto). Production refuses implicit local-disk fallback unless `MEDIA_STORAGE_MODE=local` is explicitly set.
+- S3 uploads set `ServerSideEncryption: 'AES256'`.
+- `.env.example` updated (no static production keys).
+
+### Tests (actual)
+- Storage config tests: 3/3 pass (new `tests/storage.test.js`).
+- Full regression: **149 passed, 11 suites, 0 failed** (`npx jest --runInBand`).
+
+### Not completed / remaining blockers (honest)
+- No Playwright/browser screenshot capture was executed in this run (no browser automation evidence/screenshots produced).
+- No before/after network/request-count measurements were captured.
+- No full WhatsApp/Telegram-level visual redesign pass (this was a root-cause UI correctness fix + palette alignment, not a pixel-perfect redesign).
+- AI gateway "economical mode default / settings UI / provider budgets" were not reworked in this pass; existing Phase 19H behavior remains.
+- Chat routes still contain pre-existing media upload edge-case code paths; only S3 credential/mode hardening was changed.
+- Real AWS S3 app-level upload/download against the live bucket was not executed here (previous infra 6/6 noted by user; no deployment made).
+- Typing stop-on-empty-input was partially patched; server disconnect stop + client expiry/switch clear are in place.

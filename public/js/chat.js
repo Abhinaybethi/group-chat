@@ -722,6 +722,8 @@
       return;
     }
     if (active) {
+      try { if (socket && socket.connected) socket.emit('typing:stopped', { conversationId: active.id }); } catch {}
+      clearTypingForConversation(active.id);
       drafts.set(active.id, input.value);
       await leaveRoom(active);
     }
@@ -733,6 +735,7 @@
     $('chat-name').setAttribute('tabindex', '-1');
     $('chat-name').focus();
     render(true);
+    updateTypingUI(chat.id);
     resize();
     await load(chat);
     // Opening a conversation marks the messages in it as read.
@@ -798,6 +801,7 @@
       resync();
     });
     socket.on('disconnect', (reason) => {
+      const ind=$('typing-indicator'); if(ind) ind.hidden=true;
       chats.forEach((c) => { c.joined = false; });
       resize();
       if (reason === 'io server disconnect') {
@@ -2039,24 +2043,21 @@
   }
 
   function onTypingStarted(data) {
-    const { userId, conversationId } = data || {};
+    const { userId, conversationId, userName } = data || {};
     if (!userId || !conversationId) return;
     if (user && userId === user.id) return; // never show our own typing state
-    if (!typingUsers.has(conversationId)) typingUsers.set(conversationId, new Set());
-    typingUsers.get(conversationId).add(userId);
-    // Auto-expire the indicator if no stop event arrives.
+    if (!typingUsers.has(conversationId)) typingUsers.set(conversationId, new Map());
+    const byUser = typingUsers.get(conversationId);
+    byUser.set(userId, { id: userId, name: userName || resolveTypingName(conversationId, userId), at: Date.now() });
     const key = conversationId + ':' + userId;
     const existing = typingTimeouts.get(key);
     if (existing) clearTimeout(existing);
     typingTimeouts.set(key, setTimeout(() => {
       const users = typingUsers.get(conversationId);
-      if (users) {
-        users.delete(userId);
-        if (!users.size) typingUsers.delete(conversationId);
-      }
+      if (users) { users.delete(userId); if (!users.size) typingUsers.delete(conversationId); }
       typingTimeouts.delete(key);
       updateTypingUI(conversationId);
-    }, 4000));
+    }, 5000));
     updateTypingUI(conversationId);
   }
 
@@ -2064,10 +2065,7 @@
     const { userId, conversationId } = data || {};
     if (!userId || !conversationId) return;
     const users = typingUsers.get(conversationId);
-    if (users) {
-      users.delete(userId);
-      if (!users.size) typingUsers.delete(conversationId);
-    }
+    if (users) { users.delete(userId); if (!users.size) typingUsers.delete(conversationId); }
     const key = conversationId + ':' + userId;
     const timer = typingTimeouts.get(key);
     if (timer) { clearTimeout(timer); typingTimeouts.delete(key); }
@@ -2111,13 +2109,41 @@
   function updateTypingUI(conversationId) {
     const indicator = $('typing-indicator');
     if (!indicator) return;
-    if (!active || active.id !== conversationId) { indicator.hidden = true; return; }
+    if (!active || active.id !== conversationId) {
+      if (active && conversationId !== active.id) return;
+      indicator.hidden = true;
+      return;
+    }
     const users = typingUsers.get(conversationId);
-    const count = users ? users.size : 0;
+    const entries = users ? Array.from(users.values()) : [];
+    // entries may be Set values (userIds) from old code or objects from new code
+    const names = entries.map((v) => {
+      if (!v) return null;
+      if (typeof v === 'string') return resolveTypingName(conversationId, v);
+      return v.name || resolveTypingName(conversationId, v.id);
+    }).filter(Boolean);
+    const count = names.length;
     if (!count) { indicator.hidden = true; return; }
     const text = indicator.querySelector('.typing-text');
-    if (text) text.textContent = count === 1 ? 'is typing…' : count + ' people are typing…';
+    if (text) {
+      if (count === 1) text.textContent = names[0] + ' is typing...';
+      else if (count === 2) text.textContent = names[0] + ' and ' + names[1] + ' are typing...';
+      else text.textContent = count + ' people are typing...';
+    }
     indicator.hidden = false;
+  }
+
+  function resolveTypingName(conversationId, userId) {
+    const chat = chats.find((c) => c.id === conversationId);
+    if (chat && chat.participant && chat.participant.id === userId) return chat.participant.name || 'Someone';
+    return 'Someone';
+  }
+  function clearTypingForConversation(conversationId) {
+    if (!conversationId) return;
+    typingUsers.delete(conversationId);
+    for (const [key, timer] of typingTimeouts.entries()) {
+      if (String(key).startsWith(conversationId + ':')) { clearTimeout(timer); typingTimeouts.delete(key); }
+    }
   }
 
   resize();

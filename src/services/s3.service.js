@@ -14,24 +14,46 @@ const LOCAL_MEDIA_ROOT = process.env.LOCAL_MEDIA_ROOT
 // ---------------------------------------------------------------------------
 // Storage adapter
 //
-// Cove stores attachments in a private AWS S3 bucket when AWS_S3_BUCKET is
-// configured. When it is not (local development, CI, offline verification) the
-// same interface is served by a private on-disk store so multimedia messaging
-// remains fully functional. Objects are never exposed publicly in either mode:
-// every read goes through an authorized endpoint.
+// Explicit mode: MEDIA_STORAGE_MODE=local|s3|auto (default: auto).
+// - auto: S3 when AWS_S3_BUCKET is configured, otherwise local (dev/test).
+// - s3:   requires AWS_S3_BUCKET; fails fast if missing.
+// - local: private on-disk store.
+// Production safety: never silently fall back to local disk in production
+// unless MEDIA_STORAGE_MODE=local is explicitly set.
 // ---------------------------------------------------------------------------
-const useS3 = Boolean(BUCKET);
+const requestedMode = String(process.env.MEDIA_STORAGE_MODE || 'auto').toLowerCase();
+const explicitLocal = requestedMode === 'local';
+const explicitS3 = requestedMode === 's3';
+const hasBucket = Boolean(BUCKET);
+let useS3 = false;
+if (explicitS3) {
+  if (!hasBucket) throw new Error('MEDIA_STORAGE_MODE=s3 requires AWS_S3_BUCKET');
+  useS3 = true;
+} else if (explicitLocal) {
+  useS3 = false;
+} else {
+  useS3 = hasBucket;
+}
+if (!useS3 && process.env.NODE_ENV === 'production' && !explicitLocal) {
+  throw new Error('Refusing implicit local media storage in production. Set MEDIA_STORAGE_MODE=s3 (with AWS_S3_BUCKET) or MEDIA_STORAGE_MODE=local explicitly.');
+}
+
 let s3 = null;
 let getSignedUrlImpl = null;
 
 if (useS3) {
-  const { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } = require('@aws-sdk/client-s3');
+  const { S3Client } = require('@aws-sdk/client-s3');
   const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
-  s3 = new S3Client({
-    region: REGION,
-    accessKeyId: process.env.AWS_ACCESS_KEY_ID,
-    secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY
-  });
+  const options = { region: REGION };
+  // Use explicit credentials only when both are provided (local/dev). In
+  // production on EC2, omit them so the AWS SDK default credential provider
+  // chain can use the attached IAM role (IMDSv2) without static keys.
+  const accessKeyId = process.env.AWS_ACCESS_KEY_ID;
+  const secretAccessKey = process.env.AWS_SECRET_ACCESS_KEY;
+  if (accessKeyId && secretAccessKey) {
+    options.credentials = { accessKeyId, secretAccessKey };
+  }
+  s3 = new S3Client(options);
   getSignedUrlImpl = getSignedUrl;
 }
 
@@ -80,7 +102,8 @@ async function uploadFile(key, buffer, { contentType, originalname } = {}) {
     Key: key,
     Body: buffer,
     ContentType: contentType,
-    Metadata: { originalname: originalname || '' }
+    Metadata: { originalname: originalname || '' },
+    ServerSideEncryption: 'AES256'
   });
   await s3.send(command);
   return key;
