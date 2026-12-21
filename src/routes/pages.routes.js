@@ -5,6 +5,7 @@ const VIEWS_DIR = path.join(__dirname, '..', '..', 'views');
 const router = express.Router();
 function sendView(res, name) {
   res.setHeader('Cache-Control', 'no-store');
+  res.type('html');
   res.sendFile(path.join(VIEWS_DIR, name));
 }
 router.get('/', (req, res) => res.redirect(302, '/signup'));

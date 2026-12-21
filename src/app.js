@@ -27,7 +27,18 @@ function createApp(options = {}) {
       timestamp: new Date().toISOString()
     });
   });
-  app.use(express.static(PUBLIC_DIR, { index: false, etag: true, maxAge: 0 }));
+  app.use(express.static(PUBLIC_DIR, {
+    index: false,
+    etag: true,
+    maxAge: 0,
+    setHeaders(res, filePath) {
+      if (filePath.endsWith('.js')) res.setHeader('Content-Type', 'application/javascript; charset=UTF-8');
+      else if (filePath.endsWith('.css')) res.setHeader('Content-Type', 'text/css; charset=UTF-8');
+      else if (filePath.endsWith('.html')) res.setHeader('Content-Type', 'text/html; charset=UTF-8');
+      else if (filePath.endsWith('.svg')) res.setHeader('Content-Type', 'image/svg+xml; charset=UTF-8');
+      else if (filePath.endsWith('.json')) res.setHeader('Content-Type', 'application/json; charset=UTF-8');
+    }
+  }));
   app.use(pageRoutes);
   app.use(createAuthRouter(store));
   app.use('/api/chat',createChatRouter(store));
