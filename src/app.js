@@ -16,6 +16,20 @@ function createApp(options = {}) {
   const store = options.store || createStore(options.databasePath || process.env.DATABASE_PATH);
   app.locals.store = store;
   app.disable('x-powered-by');
+
+  // Reverse proxy: trust only loopback by default when explicitly enabled.
+  // This keeps req.ip / req.protocol / secure cookies correct behind local Nginx
+  // without trusting spoofed X-Forwarded-* headers from the public internet.
+  const trustProxy = process.env.TRUST_PROXY;
+  if (trustProxy === 'loopback' || trustProxy === 'true' || trustProxy === '1') {
+    app.set('trust proxy', 'loopback');
+  } else if (trustProxy === 'false' || trustProxy === '0' || !trustProxy) {
+    app.set('trust proxy', false);
+  } else {
+    // Allow an explicit express-compatible value only when operator-configured.
+    app.set('trust proxy', trustProxy);
+  }
+
   app.use(securityHeaders);
   app.use(express.json({ limit: '16kb' }));
   app.get('/health', (req, res) => {

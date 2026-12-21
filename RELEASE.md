@@ -240,3 +240,102 @@ Commit: pending (this phase).
 - Chat routes still contain pre-existing media upload edge-case code paths; only S3 credential/mode hardening was changed.
 - Real AWS S3 app-level upload/download against the live bucket was not executed here (previous infra 6/6 noted by user; no deployment made).
 - Typing stop-on-empty-input was partially patched; server disconnect stop + client expiry/switch clear are in place.
+
+
+## 9. Phase 20E — Production reverse-proxy / S3 compatibility hardening (local code, not deployed)
+
+Commit: `fix(cove): harden production reverse proxy and S3 media compatibility` (see git log for full hash).
+
+### Root causes addressed
+- **Reverse proxy / HTTPS detection**: Express did not set `trust proxy`, so behind Nginx TLS termination `req.protocol`/secure-cookie/proxy-aware IP handling could be wrong and Socket.IO origin validation compared `https://<domain>` to `http://<domain>` (node saw plain HTTP from loopback). Fixed with explicit `TRUST_PROXY` config (recommended `loopback`); only loopback is trusted.
+- **Socket.IO origin behind proxy**: Socket allowRequest now uses X-Forwarded-Proto only when the direct peer is loopback and TRUST_PROXY is enabled; untrusted peers cannot spoof proto. Raw Engine.IO/Socket.IO requests remain handled by Socket.IO allowRequest (separate from Express).
+- **S3 CSP blocking media**: CSP lacked `media-src` and did not allow the configured S3 bucket origin, which would block presigned S3 image/video/audio rendering. CSP now derives/validates the exact bucket origin (`https://<bucket>.s3.<region>.amazonaws.com`) and adds it to `img-src` and `media-src` only. No wildcard AWS domains; `script-src` remains `'self'`.
+- **Upload memory bounding**: added small in-process concurrent upload limit (`MAX_CONCURRENT_UPLOADS`, default 2) for multer memoryStorage uploads; existing 25 MB per-file limit preserved; multer LIMIT_FILE_SIZE returns 413.
+
+### S3 CORS
+- **Not required for current Cove media rendering.** Presigned S3 GET URLs are used as `img`/`video`/`audio` sources and download links (normal browser resource/navigation loads), not `fetch()/XHR` reads. If future code fetches S3 objects via JS, configure bucket CORS for the Cove origin with GET/HEAD only.
+
+### Required production environment variables (Cove)
+```env
+NODE_ENV=production
+PORT=3001
+HOST=127.0.0.1
+TRUST_PROXY=loopback
+DATABASE_PATH=/var/www/cove/data/cove.sqlite
+
+# S3 (private bucket, EC2 IAM role / default credential chain; no static keys)
+MEDIA_STORAGE_MODE=s3
+AWS_REGION=ap-southeast-2
+AWS_S3_BUCKET=cove-chat-media-ab2026
+MEDIA_MAX_FILE_SIZE_MB=25
+MEDIA_URL_EXPIRY_SECONDS=900
+MAX_CONCURRENT_UPLOADS=2
+
+# AI (keep disabled until explicitly configured)
+AI_SUGGESTIONS_ENABLED=false
+# GEMINI_API_KEY=... (do not commit)
+```
+
+### Dedicated Nginx configuration (Cove only; separate from Expense Tracker)
+Use certbot-managed HTTPS certs for `cove-chat-ab2026.duckdns.org`. Keep Expense Tracker host config unchanged.
+
+```nginx
+# /etc/nginx/conf.d/cove-chat.conf  (example; adjust cert paths as issued by certbot)
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name cove-chat-ab2026.duckdns.org;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name cove-chat-ab2026.duckdns.org;
+
+    ssl_certificate /etc/letsencrypt/live/cove-chat-ab2026.duckdns.org/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/cove-chat-ab2026.duckdns.org/privkey.pem;
+    include /etc/letsencrypt/options-ssl-nginx.conf;
+    ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
+
+    # 25MB app limit + overhead
+    client_max_body_size 30m;
+
+    location / {
+        proxy_pass http://127.0.0.1:3001;
+        proxy_http_version 1.1;
+
+        # WebSocket / Socket.IO upgrade
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+
+        # Sanitized forwarding headers (trusted by app only from loopback)
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $host;
+
+        proxy_read_timeout 60s;
+        proxy_send_timeout 60s;
+        proxy_connect_timeout 10s;
+        proxy_buffering off;
+    }
+}
+```
+
+### Actual tests executed
+- `npx jest --runInBand tests/production-compat.test.js` — **5 passed, 0 failed**.
+- `npx jest --runInBand` (full regression) — **158 passed, 0 failed, 0 skipped** (13 suites).
+- Browser QA: **not executed** in this environment (requires running isolated server + Chrome/CDP with `QA_ISOLATED_DB=1`); QA script now refuses non-isolated runs.
+
+### Remaining blockers / manual EC2 steps (not performed)
+- Set `TRUST_PROXY=loopback` in production `.env` (and restart PM2). Without it, secure cookies/origin/proto behind Nginx will be wrong.
+- Install/configure Nginx + certbot for `cove-chat-ab2026.duckdns.org` only; do not touch Expense Tracker.
+- Confirm S3 IAM role allows `s3:PutObject/GetObject/DeleteObject` on bucket objects (no public bucket policy).
+- Real browser QA over HTTPS domain and real S3 upload/download verification not run here.

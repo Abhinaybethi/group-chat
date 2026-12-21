@@ -2,16 +2,38 @@
 const { currentSession } = require('../auth/session');
 const { generateRoomId } = require('./utils/roomId');
 
+function isLoopback(addr) {
+  return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+}
+
+function forwardedProto(req) {
+  const header = req.headers['x-forwarded-proto'];
+  if (!header) return null;
+  // Only take the first value; reject anything unexpected.
+  const proto = String(header).split(',')[0].trim().toLowerCase();
+  return proto === 'https' || proto === 'http' ? proto : null;
+}
+
 /**
  * Engine.IO handshake gate. Browsers always send Origin on a WebSocket
  * handshake, so a cross-site origin is rejected here. Requests without an
  * Origin header (same-origin polling, Node clients) still need a valid
  * session cookie in `authenticate()`.
+ *
+ * Behind a trusted loopback reverse proxy (Nginx), use X-Forwarded-Proto/Host
+ * only when the direct peer is loopback and TRUST_PROXY is enabled.
  */
 function allowRequest(req, callback) {
   const origin = req.headers.origin;
   if (origin) {
-    const expected = (req.socket.encrypted ? 'https' : 'http') + '://' + req.headers.host;
+    const trustProxy = process.env.TRUST_PROXY;
+    const proxyTrusted = (trustProxy === 'loopback' || trustProxy === 'true' || trustProxy === '1' || (typeof trustProxy === 'string' && trustProxy && trustProxy !== 'false' && trustProxy !== '0'));
+    const peer = req.socket && req.socket.remoteAddress;
+    const viaTrustedProxy = proxyTrusted && isLoopback(peer);
+
+    const proto = viaTrustedProxy ? (forwardedProto(req) || (req.socket.encrypted ? 'https' : 'http')) : (req.socket.encrypted ? 'https' : 'http');
+    const host = req.headers.host;
+    const expected = proto + '://' + host;
     if (origin !== expected) return callback('origin rejected', false);
   }
   callback(null, true);
@@ -57,10 +79,6 @@ function userRoomName(userId) {
  * Generate a canonical deterministic room key for a direct (one-to-one)
  * conversation. Uses stable database user IDs; rejects self-conversations.
  * A-to-B and B-to-A produce identical keys.
- *
- * This is a re-export of the utility from `src/socket-io/utils/roomId`.
- * It is provided here for convenience so that handlers can require it from
- * the middleware module without an extra import.
  */
 module.exports.generateRoomId = generateRoomId;
 

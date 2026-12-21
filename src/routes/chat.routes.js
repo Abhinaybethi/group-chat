@@ -215,9 +215,26 @@ function createChatRouter(store) {
     return res.json({ ok: true, left: result.left });
   });
 
+  // Bound concurrent upload memory usage (multer memoryStorage buffers full file).
+  let inFlightUploads = 0;
+  const MAX_CONCURRENT_UPLOADS = Number(process.env.MAX_CONCURRENT_UPLOADS || 2);
+
+  function acquireUploadSlot(req, res, next) {
+    if (inFlightUploads >= MAX_CONCURRENT_UPLOADS) {
+      return res.status(429).json({ ok: false, code: 'UPLOAD_BUSY', message: 'Too many uploads in progress. Please retry.' });
+    }
+    inFlightUploads += 1;
+    let released = false;
+    const release = () => { if (released) return; released = true; inFlightUploads = Math.max(0, inFlightUploads - 1); };
+    res.on('finish', release);
+    res.on('close', release);
+    next();
+  }
+
   // POST /api/conversations/:conversationId/media - Upload media attachment
-  router.post('/conversations/:conversationId/media', 
-    mediaService.upload.single('file'), 
+  router.post('/conversations/:conversationId/media',
+    acquireUploadSlot,
+    mediaService.upload.single('file'),
     async (req, res, next) => {
       try {
         if (!req.file) {
