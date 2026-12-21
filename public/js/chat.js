@@ -129,42 +129,98 @@
     return b;
   }
 
+  let activePanel = 'chats';
+  let chatFilter = 'all';
+
+  function switchPanel(name) {
+    activePanel = name;
+    document.querySelectorAll('.nav-item[data-panel]').forEach((btn) => {
+      const on = btn.dataset.panel === name;
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-pressed', String(on));
+    });
+    ['chats','contacts','groups','communities'].forEach((p) => {
+      const el = $('panel-' + p);
+      if (el) el.hidden = p !== name;
+    });
+    const title = $('panel-title');
+    if (title) title.textContent = name.charAt(0).toUpperCase() + name.slice(1);
+    // No socket reconnection, no history reload needed.
+    list();
+  }
+
+  function matchesFilter(chat) {
+    if (chatFilter === 'all') return true;
+    if (chatFilter === 'unread') return chat.unread > 0 && chat !== active;
+    if (chatFilter === 'direct') return chat.type === 'direct';
+    if (chatFilter === 'group') return chat.type === 'group';
+    if (chatFilter === 'community') return chat.type === 'community';
+    return true;
+  }
+
   function list() {
-    const query = String($('search').value || '').trim().toLowerCase();
-    const matches = M.filterChats(chats, $('search').value);
-    // Each conversation appears in exactly one section:
-    //   direct  -> DIRECT MESSAGES
-    //   group   -> PRIVATE GROUPS
-    //   community -> PUBLIC COMMUNITIES
-    //   public  -> PUBLIC CONVERSATIONS
-    const publicMatches = matches.filter((c) => c.type === 'public');
-    const directMatches = chats.filter((c) => isDirect(c)).filter((c) => c.name.toLowerCase().includes(query));
-    const groupMatches = chats.filter((c) => c.type === 'group').filter((c) => c.name.toLowerCase().includes(query));
-    const communityMatches = chats.filter((c) => c.type === 'community').filter((c) => c.name.toLowerCase().includes(query));
+    const query = String(($('search') && $('search').value) || '').trim().toLowerCase();
+    // Unified Chats list (All/Unread/Direct/Groups/Communities)
+    const unified = chats.filter((c) => matchesFilter(c) && c.name.toLowerCase().includes(query));
+    // Sort: latest activity first (chats already sorted, but keep stable)
+    const chatList = $('chat-list');
+    if (chatList) {
+      chatList.replaceChildren();
+      unified.forEach((c) => chatList.append(conversationButton(c)));
+      const empty = $('chat-list-empty');
+      if (empty) empty.hidden = unified.length > 0;
+    }
 
-    const publicList = $('conversations');
-    publicList.replaceChildren();
-    publicMatches.forEach((c) => publicList.append(conversationButton(c)));
-    $('empty').hidden = publicMatches.length > 0;
+    // Contacts panel: direct conversations (existing contacts)
+    const contactsList = $('contacts-list');
+    if (contactsList) {
+      const directs = chats.filter((c) => isDirect(c));
+      contactsList.replaceChildren();
+      directs.forEach((c) => contactsList.append(conversationButton(c)));
+      const ce = $('contacts-empty'); if (ce) ce.hidden = directs.length > 0;
+    }
 
-    const directList = $('direct-conversations');
-    directList.replaceChildren();
-    directMatches.forEach((c) => directList.append(conversationButton(c)));
-    $('direct-empty').hidden = directMatches.length > 0;
+    // Groups panel
+    const groupsList = $('groups-list');
+    if (groupsList) {
+      const gs = chats.filter((c) => c.type === 'group');
+      groupsList.replaceChildren();
+      gs.forEach((c) => groupsList.append(groupButton(c)));
+      const ge = $('groups-panel-empty'); if (ge) ge.hidden = gs.length > 0;
+    }
 
-    const groupList = $('groups');
-    groupList.replaceChildren();
-    groupMatches.forEach((c) => groupList.append(groupButton(c)));
-    $('groups-empty').hidden = groupMatches.length > 0;
+    // Communities panel
+    const communitiesList = $('communities-list');
+    if (communitiesList) {
+      const cs = chats.filter((c) => c.type === 'community');
+      communitiesList.replaceChildren();
+      cs.forEach((c) => communitiesList.append(conversationButton(c)));
+      const cpe = $('communities-panel-empty'); if (cpe) cpe.hidden = cs.length > 0;
+    }
 
-    const communityList = $('communities');
-    communityList.replaceChildren();
-    communityMatches.forEach((c) => communityList.append(conversationButton(c)));
-    $('communities-empty').hidden = communityMatches.length > 0;
-    // The sidebar was rebuilt, so the online/offline labels have to be
-    // painted again on the fresh buttons.
+    const empty = $('empty'); if (empty) empty.hidden = true;
+    const de = $('direct-empty'); if (de) de.hidden = true;
+    const ge2 = $('groups-empty'); if (ge2) ge2.hidden = true;
+    const ce2 = $('communities-empty'); if (ce2) ce2.hidden = true;
+
     updatePresenceUI(active ? active.id : null);
   }
+
+  // Nav rail / filters wiring
+  document.querySelectorAll('.nav-item[data-panel]').forEach((btn) => {
+    btn.addEventListener('click', () => switchPanel(btn.dataset.panel));
+  });
+  document.querySelectorAll('.filter-btn[data-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      chatFilter = btn.dataset.filter;
+      document.querySelectorAll('.filter-btn[data-filter]').forEach((b) => {
+        const on = b.dataset.filter === chatFilter;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-selected', String(on));
+      });
+      list();
+    });
+  });
 
   function groupButton(c) {
     const b = node('button', 'conversation group');
@@ -400,7 +456,9 @@
 
   function resize() {
     input.style.height = 'auto';
-    input.style.height = Math.min(input.scrollHeight, 120) + 'px';
+    const next = Math.min(input.scrollHeight, 120);
+    input.style.height = next + 'px';
+    input.style.overflowY = input.scrollHeight > 120 ? 'auto' : 'hidden';
     const hasText = !!input.value.trim();
     send.disabled = !active || !user || !hasText || !active.joined;
   }

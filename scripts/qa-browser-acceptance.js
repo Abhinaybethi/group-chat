@@ -376,6 +376,13 @@ async function signupThroughUi(ctx, fullName, email, phone) {
 }
 
 async function main() {
+  // Safety: avoid polluting the developer's normal local DB with test data.
+  // Run the server with an isolated DB and set QA_ISOLATED_DB=1, e.g.
+  //   $env:DB_PATH='...\tmp\cove-qa.db'; $env:QA_ISOLATED_DB='1'; node server.js
+  if (process.env.QA_ISOLATED_DB !== '1') {
+    console.error('Refusing to run browser QA without QA_ISOLATED_DB=1. Start the server with an isolated DB_PATH and set QA_ISOLATED_DB=1.');
+    process.exit(2);
+  }
   fs.rmSync(OUT_DIR, { recursive: true, force: true });
   fs.mkdirSync(OUT_DIR, { recursive: true });
   const fixtures = buildFixtures();

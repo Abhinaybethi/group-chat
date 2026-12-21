@@ -223,6 +223,9 @@ function createChatRouter(store) {
         if (!req.file) {
           return res.status(400).json({ ok: false, code: 'NO_FILE_UPLOADED' });
         }
+        if (!req.file.size || req.file.size < 1) {
+          return res.status(400).json({ ok: false, code: 'EMPTY_FILE' });
+        }
 
         const conversationId = req.params.conversationId;
         const user = req.chatUser;
