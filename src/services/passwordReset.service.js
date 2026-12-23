@@ -37,11 +37,22 @@ function expiryMinutes() {
   return Math.floor(n);
 }
 
+function escapeHtml(value) {
+  return String(value || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 function buildResetEmail({ name, resetUrl, minutes }) {
-  const safeName = name ? String(name).replace(/[<>&"]/g, '') : 'there';
+  const safeName = escapeHtml(name || 'there');
+  const safeResetUrl = escapeHtml(resetUrl);
   const subject = 'Reset your Cove password';
+  const textName = String(name || 'there').replace(/[\r\n<>]/g, '').trim() || 'there';
   const textContent = [
-    `Hi ${safeName},`,
+    `Hi ${textName},`,
     '',
     'We received a request to reset your Cove password.',
     `Reset your password: ${resetUrl}`,
@@ -67,11 +78,11 @@ function buildResetEmail({ name, resetUrl, minutes }) {
           <h1 style="margin:0 0 12px 0;font-size:24px;line-height:1.3;color:#EDF5F6;">Reset your password</h1>
           <p style="margin:0 0 14px 0;font-size:15px;line-height:1.6;color:#9EB3BE;">Hi ${safeName}, we received a request to reset your Cove password.</p>
           <p style="margin:0 0 22px 0;">
-            <a href="${resetUrl}" style="display:inline-block;background:#16B99A;color:#06251d;text-decoration:none;font-weight:700;font-size:15px;padding:13px 22px;border-radius:10px;">Reset password</a>
+            <a href="${safeResetUrl}" style="display:inline-block;background:#16B99A;color:#06251d;text-decoration:none;font-weight:700;font-size:15px;padding:13px 22px;border-radius:10px;">Reset password</a>
           </p>
           <p style="margin:0 0 10px 0;font-size:13px;line-height:1.6;color:#9EB3BE;">This link expires in <strong style="color:#EDF5F6;">${minutes} minutes</strong> and can be used only once.</p>
           <p style="margin:0 0 10px 0;font-size:13px;line-height:1.6;color:#9EB3BE;">If you did not request this, you can safely ignore this email. Your password will not change.</p>
-          <p style="margin:0 0 8px 0;font-size:12px;line-height:1.6;color:#7f97a3;word-break:break-word;">If the button does not work, copy and paste this link into your browser:<br><span style="color:#9EB3BE;">${resetUrl}</span></p>
+          <p style="margin:0 0 8px 0;font-size:12px;line-height:1.6;color:#7f97a3;word-break:break-word;">If the button does not work, copy and paste this link into your browser:<br><span style="color:#9EB3BE;">${safeResetUrl}</span></p>
         </td></tr>
         <tr><td style="padding:18px 28px 28px 28px;border-top:1px solid #20343E;">
           <p style="margin:0;font-size:12px;line-height:1.6;color:#7f97a3;">Security notice: Cove will never ask for your password by email.</p>
@@ -169,6 +180,7 @@ module.exports = {
   resetPassword,
   resetEnabled,
   getPublicBaseUrl,
+  buildResetEmail,
   sha256,
   normalizeEmail,
   isValidEmail

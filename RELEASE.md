@@ -427,3 +427,29 @@ This prevents reset tokens from being written to Nginx access logs.
 - [ ] Token works once; reused/expired token rejected
 - [ ] Old sessions disconnected; new login works
 - [ ] Signup/login/chat/groups/communities/media unaffected
+
+
+## 11. Phase 21B — Password reset deliverability & security hardening (code complete)
+
+### Findings / fixes
+- **Reset URL source**: reset links are generated only from validated `APP_PUBLIC_URL` (`src/services/passwordReset.service.js`). Production requires HTTPS; non-HTTPS/missing URL is rejected (no bad link sent).
+- **No tracking params added by app**: reset URL has no UTM/tracking parameters. HTML button and plain-text fallback use the same direct URL.
+- **HTML escaping**: user-controlled name is HTML-escaped in email template; reset URL is escaped in HTML attributes/text.
+- **Token/log safety**: raw reset token is never stored/logged by app; email service logs only status/code categories.
+- **Brevo tracking (important)**: Brevo transactional v3 API does not expose a reliable per-message click/open tracking disable switch for `/v3/smtp/email` (account/dashboard-level control). This means Gmail "dangerous link" / spam warnings may be caused by Brevo tracking-link rewriting or sender/domain reputation, not by Cove's reset URL itself.
+
+### Required Brevo/dashboard/domain actions (manual)
+- In Brevo, disable open/click tracking for transactional emails if possible (dashboard setting) for password-reset deliverability.
+- Configure sender domain authentication: SPF, DKIM, DMARC (required for Gmail trust/reputation).
+- Use a verified sender on an authenticated domain (not a free/shared sender domain).
+- Keep `APP_PUBLIC_URL` as the real HTTPS production domain.
+- After config, run a manual authorized smoke test to a controlled inbox and verify inbox placement/link warning status.
+
+### Tests added (automated)
+- Reset URL uses `APP_PUBLIC_URL` HTTPS in production; same URL in HTML/text; no tracking params added.
+- Production non-HTTPS `APP_PUBLIC_URL` does not send bad link.
+- Forgot-password per-IP rate limit.
+- Brevo failure returns generic response (no provider leak).
+- Concurrent reset redemption allows only one success.
+
+**Gmail deliverability not claimed fixed** (no live verification performed).

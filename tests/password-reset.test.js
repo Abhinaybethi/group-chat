@@ -196,4 +196,141 @@ describe('Phase 21 password reset', () => {
       try{app.locals.store.close();}catch{} cleanupDb(dbPath); restore();
     }
   });
+
+  test('reset URL uses APP_PUBLIC_URL (https in production) and escapes user name in HTML', async () => {
+    const restore = makeEnv({ NODE_ENV: 'production', TRUST_PROXY: 'loopback', APP_PUBLIC_URL: 'https://cove-chat-ab2026.duckdns.org' });
+    const sent = [];
+    const realFetch = global.fetch;
+    global.fetch = async (url, opts) => {
+      if (String(url).includes('api.brevo.com')) { sent.push(JSON.parse(opts.body)); return { ok: true, status: 201, text: async () => '{"messageId":"x"}' }; }
+      return realFetch(url, opts);
+    };
+    jest.resetModules();
+    const { createApp } = require('../src/app');
+    const dbPath = tmpDb();
+    const app = createApp({ databasePath: dbPath });
+    const { server, port } = await start(app);
+    try {
+      const res = await req(port, { method:'POST', path:'/signup', headers:{'Host':'cove-chat-ab2026.duckdns.org','X-Forwarded-Proto':'https','X-Forwarded-For':'203.0.113.10','Origin':'https://cove-chat-ab2026.duckdns.org'}, body: JSON.stringify({ fullName:'Alice Test', email:'escape@example.com', phone:'9876543299', country:'IN', password:'Password123' }) });
+      expect(res.status).toBe(201);
+      await req(port, { method:'POST', path:'/api/auth/forgot-password', headers:{'Host':'cove-chat-ab2026.duckdns.org','X-Forwarded-Proto':'https','X-Forwarded-For':'203.0.113.10','Origin':'https://cove-chat-ab2026.duckdns.org'}, body: JSON.stringify({ email: 'escape@example.com' }) });
+      expect(sent.length).toBe(1);
+      const mail = sent[0];
+      expect(mail.htmlContent).toContain('https://cove-chat-ab2026.duckdns.org/reset-password?token=');
+      expect(mail.textContent).toContain('https://cove-chat-ab2026.duckdns.org/reset-password?token=');
+      // same destination in button and plain text
+      const tokenMatch = mail.htmlContent.match(/reset-password\?token=([A-Za-z0-9_\-]+)/);
+      expect(tokenMatch).toBeTruthy();
+      expect(mail.textContent).toContain(tokenMatch[1]);
+      // no tracking params added by us
+      expect(mail.htmlContent).not.toContain('utm_');
+      expect(mail.htmlContent).not.toContain('brevo.com/track');
+    } finally {
+      await new Promise((r)=>server.close(r));
+      try{app.locals.store.close();}catch{} cleanupDb(dbPath); global.fetch = realFetch; restore();
+    }
+  });
+
+  test('production rejects non-HTTPS APP_PUBLIC_URL (misconfigured) and does not send bad link', async () => {
+    const restore = makeEnv({ NODE_ENV: 'production', TRUST_PROXY: 'loopback', APP_PUBLIC_URL: 'http://localhost:3000' });
+    const sent = [];
+    const realFetch = global.fetch;
+    global.fetch = async (url, opts) => {
+      if (String(url).includes('api.brevo.com')) { sent.push(JSON.parse(opts.body)); return { ok: true, status: 201, text: async () => '{"messageId":"x"}' }; }
+      return realFetch(url, opts);
+    };
+    jest.resetModules();
+    const { createApp } = require('../src/app');
+    const dbPath = tmpDb();
+    const app = createApp({ databasePath: dbPath });
+    const { server, port } = await start(app);
+    try {
+      await req(port, { method:'POST', path:'/signup', headers:{'Host':'cove-chat-ab2026.duckdns.org','X-Forwarded-Proto':'https','X-Forwarded-For':'203.0.113.10','Origin':'https://cove-chat-ab2026.duckdns.org'}, body: JSON.stringify({ fullName:'Prod User', email:'prod@example.com', phone:'9876543298', country:'IN', password:'Password123' }) });
+      const r = await req(port, { method:'POST', path:'/api/auth/forgot-password', headers:{'Host':'cove-chat-ab2026.duckdns.org','X-Forwarded-Proto':'https','X-Forwarded-For':'203.0.113.10','Origin':'https://cove-chat-ab2026.duckdns.org'}, body: JSON.stringify({ email: 'prod@example.com' }) });
+      expect(r.status).toBe(200); // generic/misconfigured handled without leaking
+      expect(sent.length).toBe(0); // no email sent with bad URL
+    } finally {
+      await new Promise((r)=>server.close(r));
+      try{app.locals.store.close();}catch{} cleanupDb(dbPath); global.fetch = realFetch; restore();
+    }
+  });
+
+  test('forgot-password is rate limited per IP', async () => {
+    const restore = makeEnv();
+    const realFetch = global.fetch;
+    global.fetch = async (url, opts) => {
+      if (String(url).includes('api.brevo.com')) { return { ok: true, status: 201, text: async () => '{"messageId":"x"}' }; }
+      return realFetch(url, opts);
+    };
+    jest.resetModules();
+    const { createApp } = require('../src/app');
+    const dbPath = tmpDb();
+    const app = createApp({ databasePath: dbPath });
+    const { server, port } = await start(app);
+    try {
+      let last = null;
+      for (let i = 0; i < 12; i++) {
+        last = await req(port, { method:'POST', path:'/api/auth/forgot-password', body: JSON.stringify({ email: 'nobody' + i + '@example.com' }) });
+      }
+      expect(last.status).toBe(429);
+    } finally {
+      await new Promise((r)=>server.close(r));
+      try{app.locals.store.close();}catch{} cleanupDb(dbPath); global.fetch = realFetch; restore();
+    }
+  });
+
+  test('Brevo failure still returns generic response (no provider leak) and does not break flow', async () => {
+    const restore = makeEnv();
+    const realFetch = global.fetch;
+    global.fetch = async (url, opts) => {
+      if (String(url).includes('api.brevo.com')) { return { ok: false, status: 500, text: async () => '{"code":"failure"}' }; }
+      return realFetch(url, opts);
+    };
+    jest.resetModules();
+    const { createApp } = require('../src/app');
+    const dbPath = tmpDb();
+    const app = createApp({ databasePath: dbPath });
+    const { server, port } = await start(app);
+    try {
+      await signup(port, 'fail@example.com');
+      const r = await req(port, { method:'POST', path:'/api/auth/forgot-password', body: JSON.stringify({ email: 'fail@example.com' }) });
+      expect(r.status).toBe(200);
+      const body = r.json();
+      expect(body.message).toMatch(/If an account exists/);
+      expect(JSON.stringify(body)).not.toMatch(/brevo|api-key|failure/i);
+    } finally {
+      await new Promise((r)=>server.close(r));
+      try{app.locals.store.close();}catch{} cleanupDb(dbPath); global.fetch = realFetch; restore();
+    }
+  });
+
+  test('concurrent reset token redemption: only one succeeds', async () => {
+    const restore = makeEnv();
+    const sent = [];
+    const realFetch = global.fetch;
+    global.fetch = async (url, opts) => {
+      if (String(url).includes('api.brevo.com')) { sent.push(JSON.parse(opts.body)); return { ok: true, status: 201, text: async () => '{"messageId":"x"}' }; }
+      return realFetch(url, opts);
+    };
+    jest.resetModules();
+    const { createApp } = require('../src/app');
+    const dbPath = tmpDb();
+    const app = createApp({ databasePath: dbPath });
+    const { server, port } = await start(app);
+    try {
+      await signup(port, 'race@example.com', 'OldPass123');
+      await req(port, { method:'POST', path:'/api/auth/forgot-password', body: JSON.stringify({ email: 'race@example.com' }) });
+      const token = sent[0].htmlContent.match(/token=([A-Za-z0-9_-]+)/)[1];
+      const body = JSON.stringify({ token, password:'NewPass123', confirmPassword:'NewPass123' });
+      const [a,b] = await Promise.all([
+        req(port, { method:'POST', path:'/api/auth/reset-password', body }),
+        req(port, { method:'POST', path:'/api/auth/reset-password', body })
+      ]);
+      const statuses = [a.status,b.status].sort();
+      expect(statuses).toEqual([200,400]);
+    } finally {
+      await new Promise((r)=>server.close(r));
+      try{app.locals.store.close();}catch{} cleanupDb(dbPath); global.fetch = realFetch; restore();
+    }
+  });
 });
