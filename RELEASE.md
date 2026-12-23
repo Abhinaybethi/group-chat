@@ -339,3 +339,91 @@ server {
 - Install/configure Nginx + certbot for `cove-chat-ab2026.duckdns.org` only; do not touch Expense Tracker.
 - Confirm S3 IAM role allows `s3:PutObject/GetObject/DeleteObject` on bucket objects (no public bucket policy).
 - Real browser QA over HTTPS domain and real S3 upload/download verification not run here.
+
+
+## 10. Phase 21 — Secure password recovery (Brevo) (code complete, not deployed)
+
+Commit: pending (see git log for full hash).
+
+### What was added
+- Backward-compatible, idempotent SQLite migration: `password_reset_requests` table (id, user_id FK, unique token_hash, created_at, expires_at, used_at, revoked_at) + indexes.
+- Store methods: create/get/consume/cleanup reset requests; revoke sessions for user; atomic `completePasswordReset` (consume token + update password hash + revoke all sessions + revoke other active reset tokens).
+- Brevo transactional email service (`src/services/email.service.js`) using native `fetch`, configurable timeout, bounded retry for safe transient statuses, no retry on ambiguous timeout/network errors (duplicate-delivery avoidance), redacted logs.
+- Password reset service (`src/services/passwordReset.service.js`): crypto.randomBytes(32) base64url token, SHA-256 hash stored only, configurable expiry (default 15 min), validated `APP_PUBLIC_URL` (HTTPS required in production), previous active tokens revoked on new valid request.
+- Auth endpoints: `POST /api/auth/forgot-password`, `POST /api/auth/reset-password` (Cove conventions), reset page route `GET /reset-password?token=...` (no-store, no-referrer; GET does not consume token).
+- Frontend: login "Forgot password?" link, forgot-password page, reset-password page (invalid/expired/success states), password visibility/strength/confirm validation, loading/duplicate-submit prevention.
+- Socket.IO: `disconnectUser(userId)` added; reset revokes DB sessions and disconnects live sockets.
+
+### Security mechanisms
+- Raw reset token never stored (SHA-256 hash only); never logged.
+- Generic forgot-password response for registered/unregistered emails (anti-enumeration).
+- Per-IP and per-account rate limits on forgot-password; existing same-origin/JSON checks preserved.
+- Reset token single-use (atomic consume), expiry check, revoked/used rejection.
+- Password policy enforced via existing `getPasswordPolicyErrors`; confirmation required.
+- Password rehashed with existing scrypt; all existing sessions revoked; live sockets disconnected; fresh login required.
+- `APP_PUBLIC_URL` validated; production requires HTTPS. No Host-header-derived reset links.
+- Reset pages served with `Cache-Control: no-store` and `Referrer-Policy: no-referrer`; token kept in URL fragment-like handling only by page JS (not logged by app). Nginx log redaction required (below).
+- Brevo API key/sender errors not exposed to users.
+
+### Required production environment variables (Cove only)
+```env
+NODE_ENV=production
+TRUST_PROXY=loopback
+APP_PUBLIC_URL=https://cove-chat-ab2026.duckdns.org
+
+PASSWORD_RESET_ENABLED=true
+BREVO_API_KEY=<set in EC2 .env only; never commit>
+BREVO_SENDER_EMAIL=<verified Brevo sender>
+BREVO_SENDER_NAME=Cove
+PASSWORD_RESET_EXPIRY_MINUTES=15
+```
+
+### Database migration procedure
+- Migration is automatic and idempotent on app start (`CREATE TABLE IF NOT EXISTS password_reset_requests` + indexes). No manual SQL required.
+- **Do not** change existing production database path (`DATABASE_PATH` remains current value, e.g. `/var/www/cove/data/cove.sqlite`).
+
+### SQLite backup procedure (before restart)
+1. Stop writes briefly / use consistent backup:
+   - `sqlite3 /var/www/cove/data/cove.sqlite ".backup '/var/www/cove/data/cove-backup-$(date +%Y%m%d-%H%M%S).sqlite'"`
+2. Confirm backup file exists and is non-zero.
+3. Do not copy WAL/SHM manually as primary backup method.
+
+### Nginx reset-token log redaction (Cove vhost)
+Add to Cove server block (before access_log if using custom format):
+```nginx
+map $request_uri $cove_log_uri {
+    ~^(?P<prefix>/reset-password?)  $prefix<redacted>;
+    default                          $request_uri;
+}
+log_format cove_redacted '$remote_addr - $remote_user [$time_local] '
+                         '"$request_method $cove_log_uri $server_protocol" '
+                         '$status $body_bytes_sent "$http_referer" "$http_user_agent"';
+access_log /var/log/nginx/cove-access.log cove_redacted;
+```
+This prevents reset tokens from being written to Nginx access logs.
+
+### PM2 restart procedure (Cove only)
+- `pm2 restart cove-chat --update-env`
+- `pm2 status` (confirm only `cove-chat` restarted; do not touch Expense Tracker)
+
+### Real email delivery smoke test (manual, authorized only)
+- Set real Brevo env vars in EC2 `.env` (not committed).
+- Request reset for a controlled test recipient only.
+- Confirm Brevo delivery, link opens Cove reset page, reset succeeds, old session invalidated, new login works.
+- Do not send unsolicited emails.
+
+### Rollback procedure
+- `git revert <commit>` (no force-push), redeploy/restart Cove only.
+- Keep DB table (harmless) or leave unused; do not drop production data.
+- Set `PASSWORD_RESET_ENABLED=false` to disable feature without code rollback.
+
+### Production acceptance checklist
+- [ ] `PASSWORD_RESET_ENABLED=true` + Brevo vars set in EC2 `.env` only
+- [ ] APP_PUBLIC_URL is `https://cove-chat-ab2026.duckdns.org`
+- [ ] Nginx redaction active for `/reset-password?token=...`
+- [ ] PM2 restart cove-chat only
+- [ ] Forgot-password returns generic response for known/unknown email
+- [ ] Real reset email received by authorized test recipient
+- [ ] Token works once; reused/expired token rejected
+- [ ] Old sessions disconnected; new login works
+- [ ] Signup/login/chat/groups/communities/media unaffected

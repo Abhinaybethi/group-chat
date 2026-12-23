@@ -29,4 +29,14 @@ function startSessionSweep(io, store, intervalMs = SWEEP_INTERVAL_MS) {
   };
 }
 
-module.exports = { disconnectSession, startSessionSweep };
+/**
+ * Disconnect every socket belonging to a user (used after password reset/session revoke-all).
+ */
+function disconnectUser(io, userId) {
+  if (!userId) return;
+  for (const socket of io.sockets.sockets.values()) {
+    if (socket.data.userId === userId) socket.disconnect(true);
+  }
+}
+
+module.exports = { disconnectSession, disconnectUser, startSessionSweep };

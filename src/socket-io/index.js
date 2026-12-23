@@ -1,7 +1,7 @@
 'use strict';
 const { Server } = require('socket.io');
 const { createBroadcast } = require('./broadcast');
-const { disconnectSession, startSessionSweep } = require('./lifecycle');
+const { disconnectSession, disconnectUser, startSessionSweep } = require('./lifecycle');
 const { registerChatHandlers } = require('./handlers/chat');
 const { currentSession } = require('../auth/session');
 const { allowRequest, userRoomName } = require('./middleware');
@@ -80,9 +80,11 @@ function attachLive(server, app) {
 
   const stopSessionSweep = startSessionSweep(io, store);
   const disconnect = (tokenHash) => disconnectSession(io, tokenHash);
+  const disconnectSocketsForUser = (userId) => disconnectUser(io, userId);
 
   app.locals.broadcastMessage = broadcast;
   app.locals.disconnectSession = disconnect;
+  app.locals.disconnectUser = disconnectSocketsForUser;
   app.locals.notifyUsers = notifyUsers;
 
   let closed = false;
@@ -91,10 +93,12 @@ function attachLive(server, app) {
     broadcast,
     notifyUsers,
     disconnectSession: disconnect,
+    disconnectUser: disconnectSocketsForUser,
     close(callback) {
       stopSessionSweep();
       delete app.locals.broadcastMessage;
       delete app.locals.disconnectSession;
+      delete app.locals.disconnectUser;
       delete app.locals.notifyUsers;
       delete app.locals.socketIO;
       if (closed) {

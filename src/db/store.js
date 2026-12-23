@@ -22,6 +22,22 @@ function createStore(filename = path.join(process.cwd(), 'data', 'cove.sqlite'))
     'CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);',
     'CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);'
   ].join(' '));
+
+  // Password reset requests (Phase 21). Token is stored as SHA-256 hash only.
+  db.exec([
+    'CREATE TABLE IF NOT EXISTS password_reset_requests (',
+    'id TEXT PRIMARY KEY,',
+    'user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,',
+    'token_hash TEXT NOT NULL UNIQUE,',
+    'created_at INTEGER NOT NULL,',
+    'expires_at INTEGER NOT NULL,',
+    'used_at INTEGER,',
+    'revoked_at INTEGER',
+    ');',
+    'CREATE INDEX IF NOT EXISTS idx_prr_user ON password_reset_requests(user_id);',
+    'CREATE INDEX IF NOT EXISTS idx_prr_expires ON password_reset_requests(expires_at);',
+    'CREATE INDEX IF NOT EXISTS idx_prr_active ON password_reset_requests(user_id, used_at, revoked_at, expires_at);'
+  ].join(' '));
   db.exec([
     'CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, name TEXT NOT NULL);',
     'CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), conversation_id TEXT NOT NULL REFERENCES conversations(id), message TEXT NOT NULL CHECK(length(message) BETWEEN 1 AND 2000), created_at TEXT NOT NULL, s3_object_key TEXT, original_filename TEXT, mime_type TEXT, file_size INTEGER, message_type TEXT DEFAULT \'text\')'
@@ -101,6 +117,13 @@ function createStore(filename = path.join(process.cwd(), 'data', 'cove.sqlite'))
   );
   const deleteSession = db.prepare('DELETE FROM sessions WHERE token_hash = ?');
   const cleanSessions = db.prepare('DELETE FROM sessions WHERE expires_at <= ?');
+  const deleteSessionsByUser = db.prepare('DELETE FROM sessions WHERE user_id = ?');
+  const insertReset = db.prepare('INSERT INTO password_reset_requests (id, user_id, token_hash, created_at, expires_at) VALUES (?,?,?,?,?)');
+  const findResetByHash = db.prepare(`SELECT prr.*, u.email, u.full_name FROM password_reset_requests prr JOIN users u ON u.id = prr.user_id WHERE prr.token_hash = ?`);
+  const revokeActiveResetsByUser = db.prepare('UPDATE password_reset_requests SET revoked_at = ? WHERE user_id = ? AND used_at IS NULL AND revoked_at IS NULL');
+  const consumeReset = db.prepare('UPDATE password_reset_requests SET used_at = ? WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?');
+  const revokeResetById = db.prepare('UPDATE password_reset_requests SET revoked_at = ? WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL');
+  const cleanResets = db.prepare('DELETE FROM password_reset_requests WHERE (expires_at <= ? OR (used_at IS NOT NULL AND used_at <= ?) OR (revoked_at IS NOT NULL AND revoked_at <= ?))');
   const insertConversation = db.prepare('INSERT INTO conversations (id,name,type,direct_key) VALUES (?,?,?,?)');
   const insertMember = db.prepare('INSERT OR IGNORE INTO conversation_members (conversation_id,user_id) VALUES (?,?)');
   const findMembership = db.prepare('SELECT 1 AS ok FROM conversation_members WHERE conversation_id=? AND user_id=?');
@@ -197,7 +220,62 @@ function createStore(filename = path.join(process.cwd(), 'data', 'cove.sqlite'))
       } : null;
     },
     revokeSession(tokenHash) { deleteSession.run(tokenHash); },
+    revokeSessionsForUser(userId) { deleteSessionsByUser.run(userId); },
     cleanExpiredSessions() { cleanSessions.run(Date.now()); },
+    updatePasswordHash(userId, passwordHash) {
+      db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(passwordHash, userId);
+    },
+    createPasswordResetRequest(userId, tokenHash, expiresAt) {
+      const now = Date.now();
+      const id = crypto.randomUUID();
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        revokeActiveResetsByUser.run(now, userId);
+        insertReset.run(id, userId, tokenHash, now, expiresAt);
+        db.exec('COMMIT');
+      } catch (e) {
+        try { db.exec('ROLLBACK'); } catch {}
+        throw e;
+      }
+      return { id, userId, expiresAt };
+    },
+    getPasswordResetByHash(tokenHash) {
+      const row = findResetByHash.get(tokenHash);
+      if (!row) return null;
+      return { id: row.id, userId: row.user_id, email: row.email, fullName: row.full_name, expiresAt: row.expires_at, usedAt: row.used_at, revokedAt: row.revoked_at, createdAt: row.created_at };
+    },
+    consumePasswordResetRequest(id, now = Date.now()) {
+      const result = consumeReset.run(now, id, now);
+      return result.changes === 1;
+    },
+    revokePasswordResetRequest(id, now = Date.now()) {
+      revokeResetById.run(now, id);
+    },
+    cleanupPasswordResetRequests(retentionMs = 24 * 60 * 60 * 1000) {
+      const cutoff = Date.now() - retentionMs;
+      cleanResets.run(Date.now(), cutoff, cutoff);
+    },
+    revokePasswordResetRequestsForUser(userId, now = Date.now()) {
+      revokeActiveResetsByUser.run(now, userId);
+    },
+    completePasswordReset({ resetId, userId, passwordHash, now = Date.now() }) {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const consumed = consumeReset.run(now, resetId, now);
+        if (consumed.changes !== 1) {
+          db.exec('ROLLBACK');
+          return false;
+        }
+        db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(passwordHash, userId);
+        deleteSessionsByUser.run(userId);
+        revokeActiveResetsByUser.run(now, userId);
+        db.exec('COMMIT');
+        return true;
+      } catch (e) {
+        try { db.exec('ROLLBACK'); } catch {}
+        throw e;
+      }
+    },
     listConversations(userId) {
       const publics = publicRooms.all().map((c) => ({ id: c.id, name: c.name, type: c.type || 'public' }));
       if (!userId) return publics;
