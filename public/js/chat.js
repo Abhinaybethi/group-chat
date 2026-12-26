@@ -408,11 +408,12 @@
   function render(follow) {
     const stick = follow === undefined ? nearBottom() : follow;
     const previous = timeline.scrollTop;
-    if (!active) return;
+    if (!active) { if (window.__coveSyncDetailsPanel) window.__coveSyncDetailsPanel(); return; }
     $('chat-name').textContent = active.name;
     $('chat-kind').textContent = chatKind(active);
     $('chat-badge').textContent = chatBadge(active);
     $('avatar').textContent = active.initials;
+    if (window.__coveSyncDetailsPanel) window.__coveSyncDetailsPanel();
     timeline.replaceChildren();
     if (!active.messages.length) {
       const empty = node('div', 'empty-note', isDirect(active) ? 'No messages yet. Say hello.' : 'No messages yet.');
@@ -1540,6 +1541,81 @@
   $('archive-btn').addEventListener('click', toggleArchivePanel);
   $('archive-close').addEventListener('click', closeArchivePanel);
   $('archive-more').addEventListener('click', () => loadArchivedMessages(true));
+
+  // Details panel (Phase 24)
+  const detailsPanel = $('details-panel');
+  const detailsClose = $('details-close');
+  function setDetailsOpen(open) {
+    const shell = $('shell');
+    if (!shell) return;
+    shell.classList.toggle('details-collapsed', !open);
+    if (detailsPanel) detailsPanel.setAttribute('aria-hidden', open ? 'false' : 'true');
+    try { localStorage.setItem('coveDetailsOpen', open ? '1' : '0'); } catch {}
+  }
+  function syncDetailsPanel() {
+    const chat = active;
+    const sum = $('details-summary');
+    const media = $('details-media');
+    const files = $('details-files');
+    const links = $('details-links');
+    const mediaPanel = $('media-panel-list');
+    if (!chat) {
+      if (sum) sum.textContent = 'Select a conversation to see details.';
+      if (media) media.textContent = 'No shared media yet.';
+      if (files) files.textContent = 'No shared files yet.';
+      if (links) links.textContent = 'No shared links yet.';
+      if (mediaPanel) mediaPanel.textContent = 'Open a conversation to see shared media and files.';
+      return;
+    }
+    if (sum) sum.textContent = chat.name + ' - ' + (chat.type === 'group' ? ((chat.memberCount || 0) + ' members - Private group') : chat.type === 'direct' ? 'Direct message' : 'Public community');
+    const msgs = (chat.messages || []);
+    const mediaItems = msgs.filter(m => m.attachment && /^(image|video|audio)\//.test((m.attachment.mimeType || '')) && m.attachment.s3ObjectKey);
+    const fileItems = msgs.filter(m => m.attachment && !/^(image|video|audio)\//.test((m.attachment.mimeType || '')) && m.attachment.s3ObjectKey);
+    const linkItems = [];
+    msgs.forEach(m => { const txt = String(m.text||''); const found = txt.match(/https?:\/\/[^\s)]+/g); if (found) found.forEach(u=>linkItems.push(u)); });
+    if (media) media.textContent = mediaItems.length ? (mediaItems.length + ' shared media item' + (mediaItems.length===1?'':'s')) : 'No shared media yet.';
+    if (files) files.textContent = fileItems.length ? (fileItems.length + ' shared file' + (fileItems.length===1?'':'s')) : 'No shared files yet.';
+    if (links) links.textContent = linkItems.length ? (linkItems.slice(0,5).join('\n')) : 'No shared links yet.';
+    if (mediaPanel) mediaPanel.textContent = (mediaItems.length || fileItems.length) ? ((mediaItems.length + fileItems.length) + ' shared item(s) in this conversation.') : 'No shared media or files in this conversation yet.';
+  }
+  window.__coveSyncDetailsPanel = syncDetailsPanel;
+  if (detailsClose) detailsClose.addEventListener('click', () => setDetailsOpen(false));
+  const infoBtn = $('info-btn');
+  if (infoBtn) infoBtn.addEventListener('click', () => {
+    const shell = $('shell');
+    if (!shell) return;
+    const collapsed = shell.classList.contains('details-collapsed');
+    setDetailsOpen(collapsed);
+    syncDetailsPanel();
+  });
+  try { const pref = localStorage.getItem('coveDetailsOpen'); if (pref === '0') setDetailsOpen(false); } catch {}
+
+  // AI toggle wiring
+  const aiToggle = $('ai-toggle');
+  const aiNavToggle = $('ai-nav-toggle');
+  function syncAiToggles() {
+    if (aiToggle) aiToggle.checked = !!aiEnabled;
+    if (aiNavToggle) {
+      aiNavToggle.setAttribute('aria-pressed', aiEnabled ? 'true' : 'false');
+      aiNavToggle.title = aiEnabled ? 'AI suggestions: on' : 'AI suggestions: off';
+    }
+  }
+  window.__coveSyncAiToggles = syncAiToggles;
+  if (aiToggle) aiToggle.addEventListener('change', () => {
+    aiEnabled = !!aiToggle.checked;
+    saveAiPrefs();
+    if (!aiEnabled) { clearAiSuggestions(); if (typeof clearSmartReplies==='function') clearSmartReplies(); }
+    syncAiToggles();
+  });
+  if (aiNavToggle) aiNavToggle.addEventListener('click', () => {
+    aiEnabled = !aiEnabled;
+    saveAiPrefs();
+    if (!aiEnabled) { clearAiSuggestions(); if (typeof clearSmartReplies==='function') clearSmartReplies(); }
+    syncAiToggles();
+    status(aiEnabled ? 'AI suggestions enabled.' : 'AI suggestions disabled.');
+  });
+  setTimeout(syncAiToggles, 0);
+
 
   // ---------------------------------------------------------------------------
   // Conversation information panel
