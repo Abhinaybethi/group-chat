@@ -1,4 +1,4 @@
-(function () {
+﻿(function () {
   'use strict';
 
   const M = window.CoveChat;
@@ -44,7 +44,7 @@
   }
   function bottom() { timeline.scrollTop = timeline.scrollHeight; $('jump').hidden = true; }
   function nearBottom() { return timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight < 80; }
-  const CONNECTION_LABELS = { live: 'Live', connecting: 'Connecting', reconnecting: 'Reconnecting', offline: 'Offline' };
+  const CONNECTION_LABELS = { live: 'Live', connecting: 'Connecting...', reconnecting: 'Reconnecting', offline: 'Offline' };
   function connection(state) {
     const el = $('connection');
     el.dataset.state = state;
@@ -119,7 +119,7 @@
     b.setAttribute('aria-current', String(c === active));
     const last = c.messages[c.messages.length - 1];
     const info = node('span', 'info');
-    const preview = last ? (last.pending ? 'Sending…' : last.failed ? 'Failed to send' : (last.attachment ? '📎 ' + (last.attachment.originalFilename || 'Attachment') : last.text)) : (isDirect(c) ? 'Start a private conversation' : 'No messages');
+    const preview = last ? (last.pending ? 'Sending...' : last.failed ? 'Failed to send' : (last.attachment ? 'ðŸ“Ž ' + (last.attachment.originalFilename || 'Attachment') : last.text)) : (isDirect(c) ? 'Start a private conversation' : 'No messages');
     info.append(node('strong', '', c.name), node('small', '', preview));
     const meta = node('span', 'meta');
     meta.append(node('time', '', last ? clock(last.at) : ''));
@@ -229,7 +229,7 @@
     b.setAttribute('aria-current', String(c === active));
     const last = c.messages[c.messages.length - 1];
     const info = node('span', 'info');
-    const preview = last ? (last.pending ? 'Sending…' : last.failed ? 'Failed to send' : (last.attachment ? '📎 ' + (last.attachment.originalFilename || 'Attachment') : last.text)) : 'Start group conversation';
+    const preview = last ? (last.pending ? 'Sending...' : last.failed ? 'Failed to send' : (last.attachment ? 'ðŸ“Ž ' + (last.attachment.originalFilename || 'Attachment') : last.text)) : 'Start group conversation';
     info.append(node('strong', '', c.name), node('small', '', preview));
     const meta = node('span', 'meta');
     meta.append(node('time', '', last ? clock(last.at) : ''));
@@ -309,7 +309,7 @@
       const li = node('li', 'group-member');
       li.append(node('span', 'group-member-name', member.fullName));
       li.append(node('span', 'group-member-email', member.email));
-      const remove = node('button', 'group-member-remove', '✕');
+      const remove = node('button', 'group-member-remove', 'x');
       remove.type = 'button';
       remove.setAttribute('aria-label', 'Remove ' + member.fullName);
       remove.addEventListener('click', () => {
@@ -326,7 +326,7 @@
     const status = $('group-member-status');
     if (!email) { status.textContent = 'Enter an email address.'; return; }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { status.textContent = 'Enter a valid email address.'; return; }
-    status.textContent = 'Looking up user…';
+    status.textContent = 'Looking up user...';
     $('group-member-add').disabled = true;
     try {
       const data = await api('/api/chat/users?email=' + encodeURIComponent(email));
@@ -369,7 +369,7 @@
     }
     const members = Array.from(groupMembers.keys());
     $('group-modal-create').disabled = true;
-    status(groupModalMode === 'community' ? 'Creating community…' : 'Creating group…');
+    status(groupModalMode === 'community' ? 'Creating community...' : 'Creating group...');
     try {
       const isCommunity = groupModalMode === 'community';
       const endpoint = isCommunity ? '/api/chat/conversations/community' : '/api/chat/conversations/group';
@@ -437,7 +437,7 @@
       }
       bubble.append(t);
       if (m.out && (m.pending || m.failed)) {
-        bubble.append(node('span', 'msg-state' + (m.failed ? ' failed' : ''), m.failed ? 'Not delivered' : 'Sending…'));
+        bubble.append(node('span', 'msg-state' + (m.failed ? ' failed' : ''), m.failed ? 'Not delivered' : 'Sending...'));
       } else if (m.out && m.delivered) {
         bubble.append(node('span', 'msg-state', m.read ? 'Read' : 'Delivered'));
       }
@@ -472,7 +472,7 @@
     const type = attachment.messageType || message.messageType || 'document';
     const filename = attachment.originalFilename || 'Attachment';
 
-    const placeholder = node('div', 'attachment-loading', 'Loading attachment…');
+    const placeholder = node('div', 'attachment-loading', 'Loading attachment...');
     wrap.append(placeholder);
 
     const applyUrl = (url) => {
@@ -519,10 +519,10 @@
         link.href = url;
         link.download = filename;
         link.rel = 'noopener';
-        const icon = node('span', 'attachment-icon', '📄');
+        const icon = node('span', 'attachment-icon', 'ðŸ“„');
         const meta = node('span', 'attachment-meta');
         meta.append(node('strong', '', filename), node('small', '', formatBytes(attachment.fileSize || 0)));
-        link.append(icon, meta, node('span', 'attachment-download', '⬇'));
+        link.append(icon, meta, node('span', 'attachment-download', 'â¬‡'));
         wrap.append(link);
       }
     };
@@ -564,7 +564,7 @@
     const img = node('img', 'media-lightbox-image');
     img.alt = filename;
     img.src = url;
-    const close = node('button', 'media-lightbox-close', '✕');
+    const close = node('button', 'media-lightbox-close', 'x');
     close.type = 'button';
     close.setAttribute('aria-label', 'Close preview');
     const closeBox = () => { box.remove(); document.removeEventListener('keydown', onKey); };
@@ -733,7 +733,7 @@
     const token = ++joinToken;
     chat.joined = false;
     resize();
-    status('Joining conversation…');
+    status('Joining conversation...');
     const ack = await emitAck('join_room', { conversationId: chat.id });
     if (token !== joinToken || active !== chat) return false;
     if (!ack || !ack.ok) {
@@ -800,7 +800,7 @@
     // Opening a conversation marks the messages in it as read.
     markConversationRead(chat);
     if (socket && socket.connected) await joinActiveRoom(chat);
-    else { status('Connecting…'); resize(); }
+    else { status('Connecting...'); resize(); }
   }
 
   // Acknowledge every inbound message in a conversation the user has open.
@@ -869,7 +869,7 @@
         api('/api/auth/me').then(() => socket.connect()).catch(() => {});
       } else {
         connection('reconnecting');
-        status('Disconnected · reconnecting…');
+        status('Disconnected - reconnecting...');
       }
     });
     socket.on('connect_error', (error) => {
@@ -879,7 +879,7 @@
         return;
       }
       connection('reconnecting');
-      status('Live unavailable · retrying…');
+      status('Live unavailable - retrying...');
     });
     // Support both event names through the same ingestion path.
     socket.on('message.created', liveMessage);
@@ -1212,7 +1212,7 @@
         preview.append(audio);
       } else {
         const doc = createElement('div', 'attachment-preview-document');
-        doc.append(createElement('span', 'attachment-icon', '📄'));
+        doc.append(createElement('span', 'attachment-icon', 'ðŸ“„'));
         doc.append(createElement('span', 'attachment-name', file.name));
         doc.append(createElement('span', 'attachment-size', formatBytes(file.size)));
         preview.append(doc);
@@ -1225,7 +1225,7 @@
 
       const closeBtn = createElement('button', 'attachment-close');
       closeBtn.type = 'button';
-      closeBtn.textContent = '✕';
+      closeBtn.textContent = 'x';
       closeBtn.setAttribute('aria-label', 'Cancel attachment');
       closeBtn.addEventListener('click', () => closeAttachmentPreview());
       preview.append(closeBtn);
@@ -1301,14 +1301,14 @@
   // Emoji picker
   // ---------------------------------------------------------------------------
   const EMOJI_SET = [
-    '😀','😃','😄','😁','😆','😅','😂','🙂','🙃','😉','😊','😇',
-    '🥰','😍','🤩','😘','😗','😚','😙','😋','😛','😜','🤪','😝',
-    '🤗','🤭','🤫','🤔','🤐','😐','😑','😶','😏','😒','🙄','😬',
-    '😮','😯','😲','😳','🥺','😦','😧','😨','😰','😥','😢','😭',
-    '😱','😖','😣','😞','😓','😩','😫','🥱','😤','😡','😠','🤬',
-    '👍','👎','👏','🙌','🤝','🙏','💪','✌️','🤞','👌','🤌','🤙',
-    '❤️','🧡','💛','💚','💙','💜','🖤','🤍','💔','💯','✅','❌',
-    '🔥','✨','⭐','🌟','💫','🎉','🎊','🎁','🏆','🥇','⚡','🌈'
+    'ðŸ˜€','ðŸ˜ƒ','ðŸ˜„','ðŸ˜','ðŸ˜†','ðŸ˜…','ðŸ˜‚','ðŸ™‚','ðŸ™ƒ','ðŸ˜‰','ðŸ˜Š','ðŸ˜‡',
+    'ðŸ¥°','ðŸ˜','ðŸ¤©','ðŸ˜˜','ðŸ˜—','ðŸ˜š','ðŸ˜™','ðŸ˜‹','ðŸ˜›','ðŸ˜œ','ðŸ¤ª','ðŸ˜',
+    'ðŸ¤—','ðŸ¤­','ðŸ¤«','ðŸ¤”','ðŸ¤','ðŸ˜','ðŸ˜‘','ðŸ˜¶','ðŸ˜','ðŸ˜’','ðŸ™„','ðŸ˜¬',
+    'ðŸ˜®','ðŸ˜¯','ðŸ˜²','ðŸ˜³','ðŸ¥º','ðŸ˜¦','ðŸ˜§','ðŸ˜¨','ðŸ˜°','ðŸ˜¥','ðŸ˜¢','ðŸ˜­',
+    'ðŸ˜±','ðŸ˜–','ðŸ˜£','ðŸ˜ž','ðŸ˜“','ðŸ˜©','ðŸ˜«','ðŸ¥±','ðŸ˜¤','ðŸ˜¡','ðŸ˜ ','ðŸ¤¬',
+    'ðŸ‘','ðŸ‘Ž','ðŸ‘','ðŸ™Œ','ðŸ¤','ðŸ™','ðŸ’ª','âœŒï¸','ðŸ¤ž','ðŸ‘Œ','ðŸ¤Œ','ðŸ¤™',
+    'â¤ï¸','ðŸ§¡','ðŸ’›','ðŸ’š','ðŸ’™','ðŸ’œ','ðŸ–¤','ðŸ¤','ðŸ’”','ðŸ’¯','âœ…','âŒ',
+    'ðŸ”¥','âœ¨','â­','ðŸŒŸ','ðŸ’«','ðŸŽ‰','ðŸŽŠ','ðŸŽ','ðŸ†','ðŸ¥‡','âš¡','ðŸŒˆ'
   ];
 
   function closeEmojiPicker() {
@@ -1419,7 +1419,7 @@
       const before = text.slice(Math.max(0, idx - 40), idx);
       const match = text.slice(idx, idx + q.length);
       const after = text.slice(idx + q.length, idx + q.length + 80);
-      btn.append(document.createTextNode((idx > 40 ? '…' : '') + before));
+      btn.append(document.createTextNode((idx > 40 ? '...' : '') + before));
       btn.append(node('mark', '', match));
       btn.append(document.createTextNode(after));
       btn.addEventListener('click', () => {
@@ -1474,7 +1474,7 @@
     btn.setAttribute('aria-pressed', 'true');
     $('archive-list').replaceChildren();
     $('archive-more').hidden = true;
-    $('archive-status').textContent = 'Loading archived messages…';
+    $('archive-status').textContent = 'Loading archived messages...';
     archiveState.conversationId = chat.id;
     archiveState.cursor = null;
     archiveState.hasMore = false;
@@ -1552,6 +1552,68 @@
     if (detailsPanel) detailsPanel.setAttribute('aria-hidden', open ? 'false' : 'true');
     try { localStorage.setItem('coveDetailsOpen', open ? '1' : '0'); } catch {}
   }
+  function clearNode(el){ if (!el) return; el.replaceChildren(); }
+  function safeLink(url){ try { const u=new URL(url); if(u.protocol==='http:'||u.protocol==='https:') return u.href; } catch {} return null; }
+  function renderDetailsMedia(chat, container, items, kind) {
+    if (!container) return;
+    clearNode(container);
+    if (!items.length) { container.append(node('p','details-muted', kind==='media' ? 'No shared media yet.' : 'No shared files yet.')); return; }
+    const list = node('div', kind==='media' ? 'details-media-grid' : 'details-file-list');
+    items.slice().reverse().slice(0,20).forEach((m) => {
+      const a = m.attachment || {};
+      const mime = a.mimeType || '';
+      const name = a.originalFilename || 'Attachment';
+      const item = node(kind==='media' ? 'button' : 'a', kind==='media' ? 'details-media-item' : 'details-file-item');
+      if (kind==='media') { item.type='button'; item.title = name; }
+      const thumb = node('div','details-thumb');
+      if (mime.startsWith('image/')) {
+        const img = node('img','details-thumb-img'); img.alt = name; img.loading='eager';
+        thumb.append(img);
+        refreshSignedUrl(chat,m).then((url)=>{ if(url) img.src=url; }).catch(()=>{});
+      } else if (mime.startsWith('video/')) {
+        const vid = document.createElement('video'); vid.className='details-thumb-img'; vid.muted=true; vid.preload='metadata'; vid.playsInline=true;
+        thumb.append(vid);
+        refreshSignedUrl(chat,m).then((url)=>{ if(url) vid.src=url; }).catch(()=>{});
+        thumb.append(node('span','details-thumb-badge','Video'));
+      } else if (mime.startsWith('audio/')) {
+        thumb.append(node('span','details-thumb-icon','Audio'));
+      } else {
+        thumb.append(node('span','details-thumb-icon','File'));
+      }
+      item.append(thumb);
+      const meta = node('div','details-item-meta');
+      meta.append(node('span','details-item-name', name));
+      meta.append(node('span','details-item-sub', formatBytes(a.fileSize || 0)));
+      item.append(meta);
+      if (kind!=='media') {
+        item.href = '#';
+        item.addEventListener('click', async (e) => {
+          e.preventDefault();
+          try { const url = await refreshSignedUrl(chat,m); if (url) window.open(url, '_blank', 'noopener'); } catch {}
+        });
+      } else {
+        item.addEventListener('click', async () => {
+          try { const url = await refreshSignedUrl(chat,m); if (url) window.open(url, '_blank', 'noopener'); } catch {}
+        });
+      }
+      list.append(item);
+    });
+    container.append(list);
+  }
+  function renderDetailsLinks(container, links) {
+    if (!container) return;
+    clearNode(container);
+    if (!links.length) { container.append(node('p','details-muted','No shared links yet.')); return; }
+    const ul = node('ul','details-link-list');
+    links.slice(-10).reverse().forEach((u) => {
+      const safe = safeLink(u); if (!safe) return;
+      const li = node('li');
+      const a = node('a','details-link'); a.href = safe; a.target='_blank'; a.rel='noopener noreferrer'; a.textContent = safe;
+      li.append(a); ul.append(li);
+    });
+    if (!ul.children.length) { container.append(node('p','details-muted','No shared links yet.')); return; }
+    container.append(ul);
+  }
   function syncDetailsPanel() {
     const chat = active;
     const sum = $('details-summary');
@@ -1561,9 +1623,9 @@
     const mediaPanel = $('media-panel-list');
     if (!chat) {
       if (sum) sum.textContent = 'Select a conversation to see details.';
-      if (media) media.textContent = 'No shared media yet.';
-      if (files) files.textContent = 'No shared files yet.';
-      if (links) links.textContent = 'No shared links yet.';
+      if (media) { clearNode(media); media.append(node('p','details-muted','No shared media yet.')); }
+      if (files) { clearNode(files); files.append(node('p','details-muted','No shared files yet.')); }
+      if (links) { clearNode(links); links.append(node('p','details-muted','No shared links yet.')); }
       if (mediaPanel) mediaPanel.textContent = 'Open a conversation to see shared media and files.';
       return;
     }
@@ -1573,10 +1635,10 @@
     const fileItems = msgs.filter(m => m.attachment && !/^(image|video|audio)\//.test((m.attachment.mimeType || '')) && m.attachment.s3ObjectKey);
     const linkItems = [];
     msgs.forEach(m => { const txt = String(m.text||''); const found = txt.match(/https?:\/\/[^\s)]+/g); if (found) found.forEach(u=>linkItems.push(u)); });
-    if (media) media.textContent = mediaItems.length ? (mediaItems.length + ' shared media item' + (mediaItems.length===1?'':'s')) : 'No shared media yet.';
-    if (files) files.textContent = fileItems.length ? (fileItems.length + ' shared file' + (fileItems.length===1?'':'s')) : 'No shared files yet.';
-    if (links) links.textContent = linkItems.length ? (linkItems.slice(0,5).join('\n')) : 'No shared links yet.';
-    if (mediaPanel) mediaPanel.textContent = (mediaItems.length || fileItems.length) ? ((mediaItems.length + fileItems.length) + ' shared item(s) in this conversation.') : 'No shared media or files in this conversation yet.';
+    renderDetailsMedia(chat, media, mediaItems, 'media');
+    renderDetailsMedia(chat, files, fileItems, 'file');
+    renderDetailsLinks(links, linkItems);
+    if (mediaPanel) { clearNode(mediaPanel); const wrap=node('div'); wrap.append(node('p','details-muted',(mediaItems.length+fileItems.length)+' shared item(s).')); if (mediaItems.length||fileItems.length) { renderDetailsMedia(chat, wrap, mediaItems.concat(fileItems).slice(0,12), 'media'); } mediaPanel.append(wrap); }
   }
   window.__coveSyncDetailsPanel = syncDetailsPanel;
   if (detailsClose) detailsClose.addEventListener('click', () => setDetailsOpen(false));
@@ -1634,7 +1696,7 @@
     btn.setAttribute('aria-pressed', 'true');
     $('info-name').textContent = chat.name;
     $('info-kind').textContent = chat.type === 'group'
-      ? (chat.memberCount || 0) + (chat.memberCount === 1 ? ' member · Private group' : ' members · Private group')
+      ? (chat.memberCount || 0) + (chat.memberCount === 1 ? ' member - Private group' : ' members - Private group')
       : chat.type === 'direct' ? 'Direct message' : 'Public community';
     const list = $('info-members');
     list.replaceChildren();
@@ -1650,7 +1712,7 @@
         }
         members.forEach((member) => {
           const li = node('li');
-          const label = member.fullName + (member.isAdmin ? ' · admin' : '');
+          const label = member.fullName + (member.isAdmin ? ' - admin' : '');
           li.append(node('span', '', label));
           if (chat.isAdmin && member.id !== user.id) {
             const remove = node('button', 'member-remove', 'Remove');
@@ -1945,7 +2007,7 @@
       });
       box.append(chip);
       shown += 1;
-      if (shown < 3) box.append(node('span', 'ai-separator', '·'));
+      if (shown < 3) box.append(node('span', 'ai-separator', '-'));
     }
     if (!shown) { box.hidden = true; box.replaceChildren(); }
   }
@@ -1976,7 +2038,7 @@
         clearSmartReplyBox();
       });
       box.append(btn);
-      if (i < 2) box.append(node('span', 'subtle', ' · '));
+      if (i < 2) box.append(node('span', 'subtle', ' - '));
     });
   }
 
@@ -2071,7 +2133,7 @@
   }
 
   async function startDirectConversation(email) {
-    status('Opening conversation…');
+    status('Opening conversation...');
     try {
       const data = await api('/api/chat/conversations/direct', {
         method: 'POST',
@@ -2102,7 +2164,7 @@
     showSearchResult(null);
     if (!email) { $('user-search-status').textContent = 'Enter an email address.'; return; }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { $('user-search-status').textContent = 'Enter a valid email address.'; return; }
-    $('user-search-status').textContent = 'Looking up user…';
+    $('user-search-status').textContent = 'Looking up user...';
     $('user-search-btn').disabled = true;
     try {
       const data = await api('/api/chat/users?email=' + encodeURIComponent(email));
@@ -2145,7 +2207,7 @@
       const profileInitials = user.fullName.slice(0, 2).toUpperCase();
       $('profile').textContent = profileInitials;
       // The accessible name must contain the visible text (the initials).
-      $('profile').setAttribute('aria-label', profileInitials + ' — your account');
+      $('profile').setAttribute('aria-label', profileInitials + '  -  your account');
       setAuthToken(d.token);  // Set auth token for Socket.IO connection
       await loadConversations();
       await loadGroups();
@@ -2235,7 +2297,7 @@
         return;
       }
       const isOnline = onlineUsers.has(active.participant.id);
-      $('chat-kind').textContent = isOnline ? 'Direct message · Online' : 'Direct message · Offline';
+      $('chat-kind').textContent = isOnline ? 'Direct message - Online' : 'Direct message - Offline';
     }
   }
 
@@ -2282,3 +2344,5 @@
 
   resize();
 })();
+
+
