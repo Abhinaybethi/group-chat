@@ -1,31 +1,26 @@
 *{box-sizing:border-box}
-:root{
-  --bg:#071827;
-  --nav:#0B2035;
-  --sidebar:#14223D;
-  --chat-bg:#0A1C2E;
-  --incoming:#203349;
-  --outgoing:#075364;
-  --accent:#2DD4D7;
-  --accent-2:#8B5CF6;
-  --text:#F1F5F9;
-  --muted:#94A3B8;
-  --line:#263B50;
-  --line-2:#314a63;
+:root {
+  --bg:#0B1526;
+  --nav:#101D30;
+  --sidebar:#142239;
+  --surface:#1B2C41;
+  --incoming:#20334A;
+  --outgoing:#175C62;
+  --accent:#40CDB9;
+  --accent-2:#9B59B6;
+  --text:#EDF5FF;
+  --muted:#91A6BF;
+  --line:#293B50;
   --online:#22C55E;
-  --danger:#f08a8a;
-  --warn:#f3c46b;
-  --ok:#7fe3c4;
-  --surface:#11243a;
-  --surface-2:#17304a;
+  --error:#F87171;
   --radius:14px;
   --radius-sm:10px;
-  --shadow:0 10px 28px rgba(0,0,0,.28);
+  --shadow:0 12px 40px rgba(0,0,0,.36);
   color-scheme:dark;
   font-family:Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;
   color:var(--text); background:var(--bg);
 }
-body{margin:0;background:radial-gradient(1200px 700px at 10% -10%, rgba(45,212,215,.10), transparent 55%), radial-gradient(900px 600px at 90% 0%, rgba(139,92,246,.10), transparent 55%), var(--bg); color:var(--text); min-height:100vh}
+body{margin:0;background:radial-gradient(1200px 700px at 10% -10%, rgba(76,205,185,.08), transparent 55%), radial-gradient(900px 600px at 90% 0%, rgba(155,89,182,.08), transparent 55%), var(--bg); color:var(--text); min-height:100vh}
 button,input,textarea,select{font:inherit;color:inherit}
 button,a,input,textarea,select{outline-offset:3px}
 :focus-visible{outline:2px solid rgba(45,212,215,.85);outline-offset:2px;border-radius:8px}
@@ -316,6 +311,83 @@ a{color:inherit;text-decoration:none}
 .profile-avatar{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:#1e4f63;color:#b8f3ef;font-weight:700;font-size:12px;}
 .profile-meta strong{font-size:13px;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .profile-meta span{font-size:11px;color:var(--muted)}
+
+/* ==========================================================================
+   Phase 25C: Premium Design System — reusable styles
+   ========================================================================== */
+
+/* --- Buttons --- */
+.btn{display:inline-flex;align-items:center;gap:8px;padding:10px 14px;border-radius:12px;font-weight:600;font-size:12px;transition:background .15s,border-color .15s,color .15s}
+.btn-primary{background:linear-gradient(135deg,var(--accent),var(--accent-2));color:var(--accent-ink);border:0}
+.btn-primary:hover{filter:brightness(1.03)}
+.btn-primary:focus-visible{border:2px solid var(--accent);outline-offset:2px}
+.btn-secondary{background:var(--surface);color:var(--text);border:1px solid var(--line)}
+.btn-secondary:hover{border-color:var(--muted)}
+.btn-danger{background:rgba(248,113,113,.15);color:#ffb3b3;border:1px solid rgba(248,113,113,.4);}.
+btn-small{padding:6px 10px;font-size:11px}
+.btn-icon{width:38px;height:38px;padding:0;border-radius:10px;display:grid;place-items:center;background:transparent;color:var(--muted)}
+.btn-icon:hover{background:rgba(var(--accent-rgb),.08);color:var(--text)}
+.btn-icon:focus-visible{border:2px solid var(--accent);outline-offset:2px}
+
+/* --- Icons --- */
+.svg-icon{width:18px;height:18px;fill:currentColor}
+
+/* --- Menus / Dropdowns --- */
+.select-wrapper{position:relative}
+.select-trigger{padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--text);font:inherit;cursor:arrow}
+.select-trigger:focus-visible{border-color:var(--accent);outline:2px solid var(--accent);outline-offset:2px}
+.select-list{position:absolute;top:100%;left:0;margin-top:4px;border:1px solid var(--line-2);border-radius:12px;background:var(--surface);padding:6px;min-width:160px;max-width:200px;z-index:50}
+.select-list li{padding:6px 12px;cursor:pointer;transition:background .15s}
+.select-list li:hover,.select-list li.highlighted{background:rgba(var(--accent-rgb),.12)}
+.select-list .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,1,1);white-space:nowrap;border:0}
+
+/* --- Cards --- */
+.card{background:rgba(27,44,65,.55);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:14px}
+.card-header{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;padding-bottom:6px;border-bottom:1px solid var(--line)}
+.card-title{margin:0;font-size:12px;letter-spacing:.8px;text-transform:uppercase;color:var(--muted)}
+.card-body{font-size:13px;line-height:1.5}
+
+/* --- Inputs --- */
+.input{width:100%;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:inherit;padding:11px 13px;transition:border-color .15s,box-shadow .15s}
+.input:focus{border-color:rgba(var(--accent-rgb),.55);box-shadow:0 0 0 3px rgba(var(--accent-rgb),.08)}
+.input::placeholder{color:#7f93a8}
+
+/* --- Badges --- */
+.badge{display:inline-flex;align-items:center;gap:4px;padding:4px 8px;border-radius:999px;font-size:11px;font-weight:600;background:rgba(248,113,113,.15);color:#ffb3b3;border:1px solid rgba(248,113,113,.4)}
+.badge-success{background:rgba(34,197,94,.15);color:#22C55E;border-color:rgba(34,197,94,.4)}
+.badge-pending{background:rgba(45,212,215,.15);color:#2DD4D7;border-color:rgba(45,212,215,.4)}
+
+/* --- Tooltips --- */
+.tooltip{position:relative;cursor:help}
+.tooltip::after{position:absolute;bottom:100%;left:50%;transform:translateX(-50%);padding:6px 10px;border-radius:8px;background:var(--surface);color:var(--text);font-size:12px;white-space:nowrap;content:attr(data-tip);opacity:0;visibility:hidden;transition:opacity .15s}
+.tooltip:hover::after,.tooltip:focus-visible::after{opacity:1;visibility:visible}
+
+/* --- Loading skeletons --- */
+.skeleton{background:var(--line);border-radius:inherit;animation:blink .8s ease-in-out infinite}
+@keyframes blink{0%{opacity:1}50%{opacity:.2}100%{opacity:1}}
+.skeleton-text{height:1.2em;width:100%;border-radius:6px}
+.skeleton-avatar{width:32px;height:32px;border-radius:50%}
+.skeleton-row{gap:8px;align-items:center}
+.skeleton-row .skeleton{height:1.2em;width:ch(max-content)}
+
+/* --- Empty states --- */
+.empty-state{text-align:center;padding:60px 20px color:var(--muted)}
+.empty-state-icon{width:48px;height:48px;margin:0 auto 12px;opacity:.7}
+.empty-state-title{margin:0 0 4px;font-size:14px;font-weight:600;color:var(--text)}
+.empty-state-desc{margin:0;font-size:12px;color:var(--muted)}
+
+/* --- Error states --- */
+.error-state{padding:20px;background:rgba(248,113,113,.1);border:1px solid rgba(248,113,113,.3);border-radius:10px}
+.error-title{margin:0 0 8px;font-size:13px;font-weight:600;color:var(--error)}
+.error-desc{margin:0;font-size:12px;color:var(--muted)}
+.action-link{color:var(--muted);text-decoration:underline;margin-top:8px}
+
+/* --- Focus-visible base --- */
+*:focus-visible{outline:2px solid rgba(76,205,185,.85);outline-offset:2px;border-radius:8px}
+
+/* Reduced motion */
+@media (prefers-reduced-motion:reduce){.skeleton{animation:none}*.transition*{transition-duration:0!important;transition-delay:0!important}}
+
 /* scrollbars */
 .timeline,.sidebar-body,.message-search-results,.archive-list,.info-panel ul,.details-body{scrollbar-width:thin;scrollbar-color:#34526d transparent}
 .timeline::-webkit-scrollbar,.sidebar-body::-webkit-scrollbar{width:10px}

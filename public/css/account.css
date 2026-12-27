@@ -1,5 +1,5 @@
-    :root{font-family:system-ui,-apple-system,sans-serif;color-scheme:dark}
-    body{background:#071827;color:#F1F5F9;margin:0;min-height:100vh;display:grid;place-items:center}
+﻿    :root{font-family:system-ui,-apple-system,sans-serif;color-scheme:dark}
+    body{background:#0B1526;color:#F1F5F9;margin:0;min-height:100vh;display:grid;place-items:center}
     main{width:min(460px,calc(100% - 48px));background:#11243a;padding:36px;border-radius:18px;border:1px solid #253840}
     h1{font-size:1.7rem} p{line-height:1.6;color:#b8c9cf}
     button{background:#2DD4D7;border:0;border-radius:9px;padding:12px 20px;color:#06231d;font-weight:700;cursor:pointer}
