@@ -48,6 +48,15 @@ a{color:inherit;text-decoration:none}
 .nav-item{display:flex;align-items:center;gap:12px;width:100%;min-height:42px;padding:10px 12px;border-radius:12px;border:1px solid transparent;background:transparent;color:var(--muted);position:relative}
 .nav-item:hover{background:rgba(45,212,215,.06);color:var(--text)}
 .nav-item.active,.nav-item[aria-pressed="true"]{background:linear-gradient(90deg,rgba(45,212,215,.16),rgba(139,92,246,.08));color:var(--text);border-color:rgba(45,212,215,.18);box-shadow:inset 0 0 0 1px rgba(45,212,215,.08)}
+
+/* Navigation state: only one panel interaction at a time - JS switchPanel() handles class toggle, CSS supports */
+.nav-item{transition:background .15s,color .15s;border-color .15s}
+.nav-item:hover:not(.active):not([aria-pressed="true"]){background:rgba(45,212,215,.06);color:var(--text)}
+/* When communities panel is active, ensure groups button visual is muted */
+#panel-communities.active ~ #panel-groups .nav-item,#panel-groups.active ~ #panel-communities .nav-item{color:var(--muted);background:transparent}
+/* Ensure only the selected panel button retains its accent color */
+.nav-item.active{color:var(--text)}
+.nav-item:not(.active){color:var(--muted)}
 .nav-item svg{flex-shrink:0}
 .nav-label{position:static;opacity:1;pointer-events:auto;background:transparent;padding:0;box-shadow:none;font-size:14px;white-space:nowrap;transform:none}
 .nav-spacer{flex:1}
@@ -286,6 +295,27 @@ a{color:inherit;text-decoration:none}
   *{animation:none !important;transition:none !important;scroll-behavior:auto !important}
 }
 
+
+/* --- Phase 25B: Layout fixes --- */
+.shell{overflow-x:hidden}
+.shell > *{min-width:0; min-height:0}
+.bubble img,.bubble video,.bubble .attachment-image,.bubble .attachment-video{max-width:min(90vw,320px); max-height:min(60vw,280px); width:100%; height:auto; object-fit:cover; display:block; border-radius:inherit}
+.message-row{width:100%; overflow:visible}
+.conversation{max-width:calc(100% - 220px - 320px - 300px); width:100%}
+.details-panel{position:static;top:auto;right:auto;bottom:auto;left:auto;transition:margin-left .2s ease,width .2s ease;border-left-width:1px}
+.details-panel.collapsed{width:0;overflow:hidden;margin-left:-1px}
+.ai-suggestion-chip{border:1px solid var(--accent-2);background:rgba(139,92,246,.10);color:#ddd6fe;padding:6px 10px;border-radius:999px;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:all .15s}
+.ai-suggestion-chip:hover{background:rgba(139,92,246,.18);border-color:rgba(139,92,246,.35)}
+.ai-suggestion-chip:focus-visible{border-color:var(--accent);outline:2px solid rgba(45,212,215,.85);outline-offset:2px}
+.nav-item.active,.nav-item[aria-pressed="true"]{color:var(--text)}
+.nav-item:not(.active):not([aria-pressed="true"]):hover{color:var(--muted)}
+#communities.active+#groups,#groups.active+#communities{color:var(--muted);background:transparent}
+.message-row{gap:8px;padding:6px 0;margin:0;border-bottom:1px solid rgba(38,59,80,.3)}
+.message-row:last-child{border-bottom:none}
+.message-row.out{justify-content:flex-end}
+.profile-avatar{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:#1e4f63;color:#b8f3ef;font-weight:700;font-size:12px;}
+.profile-meta strong{font-size:13px;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.profile-meta span{font-size:11px;color:var(--muted)}
 /* scrollbars */
 .timeline,.sidebar-body,.message-search-results,.archive-list,.info-panel ul,.details-body{scrollbar-width:thin;scrollbar-color:#34526d transparent}
 .timeline::-webkit-scrollbar,.sidebar-body::-webkit-scrollbar{width:10px}
