@@ -119,27 +119,45 @@
     b.setAttribute('aria-current', String(c === active));
     const last = c.messages[c.messages.length - 1];
     const info = node('span', 'info');
-    const preview = last ? (last.pending ? 'Sending...' : last.failed ? 'Failed to send' : (last.attachment ? 'ðŸ“Ž ' + (last.attachment.originalFilename || 'Attachment') : last.text)) : (isDirect(c) ? 'Start a private conversation' : 'No messages');
+    const preview = last ? (last.pending ? 'Sending...' : last.failed ? 'Failed to send' : (last.attachment ? '📎 ' + (last.attachment.originalFilename || 'Attachment') : last.text)) : (isDirect(c) ? 'Start a private conversation' : 'No messages');
     info.append(node('strong', '', c.name), node('small', '', preview));
     const meta = node('span', 'meta');
     meta.append(node('time', '', last ? clock(last.at) : ''));
+    if (isFavourite(c)) meta.append(node('span','fav-star','★'));
     if (c.unread > 0 && c !== active) meta.append(node('span', 'unread', String(c.unread)));
     b.append(node('span', 'avatar', c.initials), info, meta);
     b.addEventListener('click', () => selectConversation(c.id, true));
     return b;
   }
 
+  function isFavourite(chat) {
+    return user && localStorage.getItem('cove:fav:' + user.id + ':' + chat.id) === '1';
+  }
+  function paintFavourite() {
+    const selected = !!active && isFavourite(active);
+    $('favorite').textContent = selected ? '★' : '☆';
+    $('favorite').setAttribute('aria-pressed', String(selected));
+  }
+  $('favorite').onclick = () => {
+    if (!active || !user) return;
+    localStorage.setItem('cove:fav:' + user.id + ':' + active.id, isFavourite(active) ? '0' : '1');
+    paintFavourite();
+    list();
+  };
+  $('new-chat').onclick = () => { switchPanel('contacts'); $('user-email').focus(); };
   let activePanel = 'chats';
   let chatFilter = 'all';
 
   function switchPanel(name) {
     activePanel = name;
+    if (name === 'media') syncDetailsPanel();
+    $('new-chat').hidden = name !== 'chats';
     document.querySelectorAll('.nav-item[data-panel]').forEach((btn) => {
       const on = btn.dataset.panel === name;
       btn.classList.toggle('active', on);
       btn.setAttribute('aria-pressed', String(on));
     });
-    ['chats','contacts','groups','communities'].forEach((p) => {
+    ['chats','contacts','groups','communities','media'].forEach((p) => {
       const el = $('panel-' + p);
       if (el) el.hidden = p !== name;
     });
@@ -150,6 +168,7 @@
   }
 
   function matchesFilter(chat) {
+    if (chatFilter === 'favorite') return isFavourite(chat);
     if (chatFilter === 'all') return true;
     if (chatFilter === 'unread') return chat.unread > 0 && chat !== active;
     if (chatFilter === 'direct') return chat.type === 'direct';
@@ -229,7 +248,7 @@
     b.setAttribute('aria-current', String(c === active));
     const last = c.messages[c.messages.length - 1];
     const info = node('span', 'info');
-    const preview = last ? (last.pending ? 'Sending...' : last.failed ? 'Failed to send' : (last.attachment ? 'ðŸ“Ž ' + (last.attachment.originalFilename || 'Attachment') : last.text)) : 'Start group conversation';
+    const preview = last ? (last.pending ? 'Sending...' : last.failed ? 'Failed to send' : (last.attachment ? '📎 ' + (last.attachment.originalFilename || 'Attachment') : last.text)) : 'Start group conversation';
     info.append(node('strong', '', c.name), node('small', '', preview));
     const meta = node('span', 'meta');
     meta.append(node('time', '', last ? clock(last.at) : ''));
@@ -409,6 +428,7 @@
     const stick = follow === undefined ? nearBottom() : follow;
     const previous = timeline.scrollTop;
     if (!active) { if (window.__coveSyncDetailsPanel) window.__coveSyncDetailsPanel(); return; }
+    paintFavourite();
     $('chat-name').textContent = active.name;
     $('chat-kind').textContent = chatKind(active);
     $('chat-badge').textContent = chatBadge(active);
@@ -431,7 +451,19 @@
       t.dateTime = m.at;
       // Media attachments are rendered from the authorized signed URL.
       if (m.attachment) bubble.append(renderAttachment(active, m));
-      if (m.text && !m.attachment) bubble.append(node('p', '', m.text));
+      if (m.text && !m.attachment) {
+        const body = node('p');
+        for (const part of m.text.split(/(https?:\/\/[^\s]+)/gi)) {
+          const href = /^https?:/i.test(part) && safeLink(part);
+          if (!href) { body.append(part); continue; }
+          const link = node('a', '', part);
+          link.href = href;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          body.append(link);
+        }
+        bubble.append(body);
+      }
       if (m.attachment && m.text && m.text.startsWith('(media:')) {
         bubble.append(node('p', 'attachment-caption', m.text));
       }
@@ -519,15 +551,15 @@
         link.href = url;
         link.download = filename;
         link.rel = 'noopener';
-        const icon = node('span', 'attachment-icon', 'ðŸ“„');
+        const icon = node('span', 'attachment-icon', '📄');
         const meta = node('span', 'attachment-meta');
         meta.append(node('strong', '', filename), node('small', '', formatBytes(attachment.fileSize || 0)));
-        link.append(icon, meta, node('span', 'attachment-download', 'â¬‡'));
+        link.append(icon, meta, node('span', 'attachment-download', '⬇'));
         wrap.append(link);
       }
     };
 
-    if (message.signedUrl) {
+    if (message.signedUrl && message.signedAt && Date.now() - message.signedAt < 30000) {
       applyUrl(message.signedUrl);
     } else {
       refreshSignedUrl(chat, message).then((url) => {
@@ -544,8 +576,16 @@
   // Ask the backend for a fresh signed URL for one attachment.
   async function refreshSignedUrl(chat, message) {
     if (!chat || !message || !message.id) return null;
+    if (message.signedUrl && message.signedAt && Date.now() - message.signedAt < 30000) return message.signedUrl;
+    if (message.urlRequest) return message.urlRequest;
+    message.urlRequest = requestMediaUrl(chat, message).finally(() => { delete message.urlRequest; });
+    return message.urlRequest;
+  }
+
+  async function requestMediaUrl(chat, message) {
     const data = await api('/api/chat/conversations/' + escId(chat.id) + '/media/' + escId(message.id) + '/url');
     if (data && data.signedUrl) {
+      message.signedAt = Date.now();
       message.signedUrl = data.signedUrl;
       return data.signedUrl;
     }
@@ -783,6 +823,8 @@
     if (active) {
       try { if (socket && socket.connected) socket.emit('typing:stopped', { conversationId: active.id }); } catch {}
       clearTypingForConversation(active.id);
+      closeAttachmentPreview();
+      closeAttachmentMenu();
       drafts.set(active.id, input.value);
       await leaveRoom(active);
     }
@@ -1068,6 +1110,9 @@
       <button type="button" class="attachment-option" data-type="video" aria-label="Video" tabindex="0">Video</button>
       <button type="button" class="attachment-option" data-type="audio" aria-label="Audio" tabindex="0">Audio</button>
       <button type="button" class="attachment-option" data-type="document" aria-label="Document" tabindex="0">Document</button>
+      <button type="button" class="attachment-option" data-type="contact">Share contact</button>
+      <button type="button" class="attachment-option" data-type="meeting">Schedule meeting</button>
+      <button type="button" class="attachment-option" data-type="reminder">Remind me</button>
       <button type="button" class="attachment-option cancel" aria-label="Cancel attachment" tabindex="0">Cancel</button>
     `;
     const options = menu.querySelectorAll('.attachment-option');
@@ -1097,16 +1142,95 @@
     }
   }
 
+  function openCard(type) {
+    const dialog = $('share-card');
+    const contact = type === 'contact';
+    const meeting = type === 'meeting';
+    const form = $('card-form');
+    const chat = active;
+    form.reset();
+    $('share-title').textContent = contact ? 'Share a contact' : meeting ? 'Schedule a meeting' : 'Remind me';
+    $('card-label').textContent = contact ? 'Name' : 'Title';
+    $('card-submit').textContent = type === 'reminder' ? 'Set reminder' : 'Add to draft';
+    $('card-note').textContent = type === 'reminder'
+      ? 'Private to this browser. Alerts appear while Cove is open or when you return.'
+      : 'Review your draft before sending to ' + chat.name + '.';
+    for (const [field, id, visible] of [['mail','mail',contact],['time','time',!contact],['url','url',meeting]]) {
+      $(field+'-field').hidden = !visible;
+      $('card-'+id).required = visible;
+      $('card-'+id).setCustomValidity('');
+      $('card-'+id).oninput = event => event.target.setCustomValidity('');
+    }
+    $('dismiss-card').onclick = () => dialog.close();
+    form.onsubmit = event => {
+      event.preventDefault();
+      if (chat !== active) return dialog.close();
+      const title = $('card-name').value.trim();
+      if (!title) return $('card-name').focus();
+      const when = new Date($('card-time').value);
+      const url = $('card-url').value.trim();
+      if (!contact && !(when > new Date())) {
+        $('card-time').setCustomValidity('Choose a future time.');
+        return form.reportValidity();
+      }
+      if (meeting && !/^https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}$/i.test(url)) {
+        $('card-url').setCustomValidity('Paste a Google Meet link with a meeting code.');
+        return form.reportValidity();
+      }
+      if (type === 'reminder') {
+        localStorage.setItem('cove:alarm:'+user.id+':'+makeClientMessageId(), JSON.stringify({title, at:+when}));
+        showToast('Reminder set for ' + when.toLocaleString());
+      } else {
+        const card = contact ? 'Contact · '+title+'\n'+$('card-mail').value :
+          'Meeting · '+title+'\n'+when.toLocaleString(undefined,{dateStyle:'medium',timeStyle:'long'})+'\n'+url;
+        const draft = [input.value, card].filter(Boolean).join('\n');
+        if (draft.length > input.maxLength) {
+          $('card-note').textContent = 'Draft too long. Shorten your message first.';
+          return;
+        }
+        input.value = draft;
+        input.dispatchEvent(new Event('input'));
+      }
+      dialog.close();
+      input.focus();
+    };
+    dialog.showModal();
+  }
+
+  function checkReminders() {
+    if (!user || document.hidden) return;
+    for (const key of Object.keys(localStorage)) {
+      if (!key.startsWith('cove:alarm:'+user.id+':')) continue;
+      try {
+        const alarm = JSON.parse(localStorage.getItem(key));
+        if (alarm.at <= Date.now()) {
+          const alert = node('button','alarm','Reminder · '+alarm.title+'   ×');
+          alert.onclick = () => { localStorage.removeItem(key); alert.remove(); };
+          alert.dataset.alarm = key;
+          if (![...document.querySelectorAll('.alarm')].some(el => el.dataset.alarm === key)) $('alarms').append(alert);
+        }
+      } catch {}
+    }
+  }
+  document.body.append(Object.assign(node('div'), {id:'alarms'}));
+  setInterval(checkReminders, 5000);
+  document.addEventListener('visibilitychange', checkReminders);
+
   function handleAttachmentType(type) {
     closeAttachmentMenu();
+    if (!type || !active) return;
+    if (['contact','meeting','reminder'].includes(type)) return openCard(type);
+    const destination = active;
     const allowedTypes = ALLOWED_MIME_TYPES[type] || [];
     const fileInput = createElement('input', 'attachment-input');
     fileInput.type = 'file';
     fileInput.multiple = false;
     fileInput.accept = allowedTypes.join(',');
     $('compose').append(fileInput);
+    fileInput.oncancel = () => fileInput.remove();
     fileInput.click();
     fileInput.addEventListener('change', () => {
+      if (active !== destination) return fileInput.remove();
       const file = fileInput.files && fileInput.files[0];
       fileInput.remove();
       handleFileSelect(file, type);
@@ -1129,12 +1253,13 @@
     }
     // Show preview, then upload with real progress.
     showAttachmentPreview(file, type);
-    await runUpload(file, type);
+
   }
 
   // Perform the upload, wire progress and offer a retry on failure.
   async function runUpload(file, type) {
     const preview = $('compose').querySelector('.attachment-preview');
+    const destination = active;
     const progress = preview ? preview.querySelector('.upload-progress') : null;
     const bar = progress ? progress.querySelector('span') : null;
     if (progress) {
@@ -1145,8 +1270,8 @@
     }
     try {
       const data = await uploadFile(file, type, bar);
-      closeAttachmentPreview();
-      applyUploadedMessage(data);
+      preview?.remove();
+      applyUploadedMessage(data, destination);
       showToast('Attachment sent.', 'success');
     } catch (err) {
       const code = err && err.code ? err.code : (err && err.message) || '';
@@ -1157,23 +1282,22 @@
       else showToast('Upload failed. Check your connection and retry.', 'error');
       // Offer a retry that reuses the same file.
       if (preview) {
-        if (progress) progress.remove();
+        preview.querySelector('.attachment-close').disabled = false;
         const retryBtn = createElement('button', 'attachment-retry');
         retryBtn.type = 'button';
         retryBtn.textContent = 'Retry upload';
-        retryBtn.addEventListener('click', () => { retryBtn.remove(); runUpload(file, type); });
+        retryBtn.addEventListener('click', () => { retryBtn.remove(); preview.querySelector('.attachment-close').disabled = true; runUpload(file, type); });
         preview.append(retryBtn);
       }
     }
   }
 
   // Insert the persisted attachment message into the active conversation.
-  function applyUploadedMessage(data) {
-    const chat = active;
+  function applyUploadedMessage(data, chat) {
     if (!chat || !data || !data.message) return;
-    const message = { ...data.message, signedUrl: (data.attachment && data.attachment.signedUrl) || null };
+    const message = { ...data.message, signedAt: Date.now(), signedUrl: (data.attachment && data.attachment.signedUrl) || null };
     upsertMessage(chat, message, { append: true });
-    sortMessages(chat.messages);
+    sortMessages(chat);
     sortChats();
     if (active === chat) { render(nearBottom()); resize(); } else list();
   }
@@ -1186,7 +1310,9 @@
     preview.dataset.type = type;
     preview.dataset.file = file.name;
 
+    $('compose').append(preview);
     const reader = new FileReader();
+    reader.onerror = () => { preview.remove(); showToast('Cannot read file.', 'error'); };
     reader.onload = (evt) => {
       const content = evt.target.result;
       if (type === 'image') {
@@ -1212,7 +1338,7 @@
         preview.append(audio);
       } else {
         const doc = createElement('div', 'attachment-preview-document');
-        doc.append(createElement('span', 'attachment-icon', 'ðŸ“„'));
+        doc.append(createElement('span', 'attachment-icon', '📄'));
         doc.append(createElement('span', 'attachment-name', file.name));
         doc.append(createElement('span', 'attachment-size', formatBytes(file.size)));
         preview.append(doc);
@@ -1230,7 +1356,14 @@
       closeBtn.addEventListener('click', () => closeAttachmentPreview());
       preview.append(closeBtn);
 
-      $('compose').append(preview);
+      const confirm = node('button', 'attachment-retry', 'Send file');
+      confirm.type = 'button';
+      confirm.onclick = () => {
+        confirm.remove();
+        closeBtn.disabled = true;
+        runUpload(file, type);
+      };
+      preview.append(confirm);
     };
     reader.readAsDataURL(file);
   }
@@ -1291,9 +1424,10 @@
     setTimeout(() => { toast.remove(); }, 5000);
   }
 
-  function createElement(tag, className) {
+  function createElement(tag, className, text) {
     const el = document.createElement(tag);
     if (className) el.className = className;
+    if (text !== undefined) el.textContent = text;
     return el;
   }
 
@@ -1301,14 +1435,14 @@
   // Emoji picker
   // ---------------------------------------------------------------------------
   const EMOJI_SET = [
-    'ðŸ˜€','ðŸ˜ƒ','ðŸ˜„','ðŸ˜','ðŸ˜†','ðŸ˜…','ðŸ˜‚','ðŸ™‚','ðŸ™ƒ','ðŸ˜‰','ðŸ˜Š','ðŸ˜‡',
-    'ðŸ¥°','ðŸ˜','ðŸ¤©','ðŸ˜˜','ðŸ˜—','ðŸ˜š','ðŸ˜™','ðŸ˜‹','ðŸ˜›','ðŸ˜œ','ðŸ¤ª','ðŸ˜',
-    'ðŸ¤—','ðŸ¤­','ðŸ¤«','ðŸ¤”','ðŸ¤','ðŸ˜','ðŸ˜‘','ðŸ˜¶','ðŸ˜','ðŸ˜’','ðŸ™„','ðŸ˜¬',
-    'ðŸ˜®','ðŸ˜¯','ðŸ˜²','ðŸ˜³','ðŸ¥º','ðŸ˜¦','ðŸ˜§','ðŸ˜¨','ðŸ˜°','ðŸ˜¥','ðŸ˜¢','ðŸ˜­',
-    'ðŸ˜±','ðŸ˜–','ðŸ˜£','ðŸ˜ž','ðŸ˜“','ðŸ˜©','ðŸ˜«','ðŸ¥±','ðŸ˜¤','ðŸ˜¡','ðŸ˜ ','ðŸ¤¬',
-    'ðŸ‘','ðŸ‘Ž','ðŸ‘','ðŸ™Œ','ðŸ¤','ðŸ™','ðŸ’ª','âœŒï¸','ðŸ¤ž','ðŸ‘Œ','ðŸ¤Œ','ðŸ¤™',
-    'â¤ï¸','ðŸ§¡','ðŸ’›','ðŸ’š','ðŸ’™','ðŸ’œ','ðŸ–¤','ðŸ¤','ðŸ’”','ðŸ’¯','âœ…','âŒ',
-    'ðŸ”¥','âœ¨','â­','ðŸŒŸ','ðŸ’«','ðŸŽ‰','ðŸŽŠ','ðŸŽ','ðŸ†','ðŸ¥‡','âš¡','ðŸŒˆ'
+    '😀','😃','😄','😁','😆','😅','😂','🙂','🙃','😉','😊','😇',
+    '🥰','😍','🤩','😘','😗','😚','😙','😋','😛','😜','🤪','😝',
+    '🤗','🤭','🤫','🤔','🤐','😐','😑','😶','😏','😒','🙄','😬',
+    '😮','😯','😲','😳','🥺','😦','😧','😨','😰','😥','😢','😭',
+    '😱','😖','😣','😞','😓','😩','😫','🥱','😤','😡','😠','🤬',
+    '👍','👎','👏','🙌','🤝','🙏','💪','✌️','🤞','👌','🤌','🤙',
+    '❤️','🧡','💛','💚','💙','💜','🖤','🤍','💔','💯','✅','❌',
+    '🔥','✨','⭐','🌟','💫','🎉','🎊','🎁','🏆','🥇','⚡','🌈'
   ];
 
   function closeEmojiPicker() {
@@ -1635,14 +1769,16 @@
     const fileItems = msgs.filter(m => m.attachment && !/^(image|video|audio)\//.test((m.attachment.mimeType || '')) && m.attachment.s3ObjectKey);
     const linkItems = [];
     msgs.forEach(m => { const txt = String(m.text||''); const found = txt.match(/https?:\/\/[^\s)]+/g); if (found) found.forEach(u=>linkItems.push(u)); });
-    renderDetailsMedia(chat, media, mediaItems, 'media');
-    renderDetailsMedia(chat, files, fileItems, 'file');
-    renderDetailsLinks(links, linkItems);
-    if (mediaPanel) { clearNode(mediaPanel); const wrap=node('div'); wrap.append(node('p','details-muted',(mediaItems.length+fileItems.length)+' shared item(s).')); if (mediaItems.length||fileItems.length) { renderDetailsMedia(chat, wrap, mediaItems.concat(fileItems).slice(0,12), 'media'); } mediaPanel.append(wrap); }
+    if (!$('shell').classList.contains('details-collapsed')) {
+      renderDetailsMedia(chat, media, mediaItems, 'media');
+      renderDetailsMedia(chat, files, fileItems, 'file');
+      renderDetailsLinks(links, linkItems);
+    }
+    if (mediaPanel && activePanel === 'media') { clearNode(mediaPanel); const wrap=node('div'); wrap.append(node('p','details-muted',(mediaItems.length+fileItems.length)+' shared item(s).')); if (mediaItems.length||fileItems.length) { renderDetailsMedia(chat, wrap, mediaItems.concat(fileItems).slice(0,12), 'media'); } mediaPanel.append(wrap); }
   }
   window.__coveSyncDetailsPanel = syncDetailsPanel;
   if (detailsClose) detailsClose.addEventListener('click', () => setDetailsOpen(false));
-  const infoBtn = $('info-btn');
+  const infoBtn = $('shared');
   if (infoBtn) infoBtn.addEventListener('click', () => {
     const shell = $('shell');
     if (!shell) return;
@@ -1650,7 +1786,7 @@
     setDetailsOpen(collapsed);
     syncDetailsPanel();
   });
-  try { const pref = localStorage.getItem('coveDetailsOpen'); if (pref === '0') setDetailsOpen(false); } catch {}
+  try { const pref = localStorage.getItem('coveDetailsOpen'); setDetailsOpen(pref === '1' && innerWidth > 1360); } catch { setDetailsOpen(false); }
 
   // AI toggle wiring
   const aiToggle = $('ai-toggle');
@@ -1665,14 +1801,14 @@
   window.__coveSyncAiToggles = syncAiToggles;
   if (aiToggle) aiToggle.addEventListener('change', () => {
     aiEnabled = !!aiToggle.checked;
-    saveAiPrefs();
-    if (!aiEnabled) { clearAiSuggestions(); if (typeof clearSmartReplies==='function') clearSmartReplies(); }
+    saveAiPreferences();
+    if (!aiEnabled) { clearAiSuggestions(); clearSmartReplyBox(); }
     syncAiToggles();
   });
   if (aiNavToggle) aiNavToggle.addEventListener('click', () => {
     aiEnabled = !aiEnabled;
-    saveAiPrefs();
-    if (!aiEnabled) { clearAiSuggestions(); if (typeof clearSmartReplies==='function') clearSmartReplies(); }
+    saveAiPreferences();
+    if (!aiEnabled) { clearAiSuggestions(); clearSmartReplyBox(); }
     syncAiToggles();
     status(aiEnabled ? 'AI suggestions enabled.' : 'AI suggestions disabled.');
   });
@@ -2205,7 +2341,8 @@
       const d = await api('/api/auth/me');
       user = d.user;
       const profileInitials = user.fullName.slice(0, 2).toUpperCase();
-      $('profile').textContent = profileInitials;
+      $('profile-avatar').textContent = profileInitials;
+      $('profile-name').textContent = user.fullName;
       // The accessible name must contain the visible text (the initials).
       $('profile').setAttribute('aria-label', profileInitials + '  -  your account');
       setAuthToken(d.token);  // Set auth token for Socket.IO connection
