@@ -856,8 +856,8 @@
       closeAttachmentPreview();
       closeAttachmentMenu();
       drafts.set(active.id, input.value);
-      // Stop voice recognition when switching conversations
-      try { VoiceRecognition?.toggle?.(); } catch {}
+      // Stop voice recognition when switching conversations (idempotent cancel)
+      try { VoiceRecognition?.dispose?.(); } catch {}
       await leaveRoom(active);
     }
     active = chat;
