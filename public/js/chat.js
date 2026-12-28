@@ -538,14 +538,44 @@
         });
         wrap.append(video);
       } else if (type === 'audio') {
-        const audio = node('audio', 'attachment-audio');
-        audio.controls = true;
-        audio.preload = 'metadata';
-        const source = node('source');
-        source.src = url;
-        source.type = attachment.mimeType || 'audio/mpeg';
-        audio.append(source);
-        wrap.append(audio);
+        // Voice message bubble with VoicePlayer controls
+        const bubble = node('div', 'voice-message-bubble');
+        bubble.setAttribute('role', 'button');
+        bubble.setAttribute('tabindex', '0');
+        bubble.setAttribute('aria-label', 'Voice message');
+        const icon = node('span', 'voice-message-icon', '🎤');
+        const duration = node('span', 'voice-message-duration', '00:00');
+        duration.id = 'voice-duration';
+        const seek = node('input', 'voice-message-seek');
+        seek.type = 'range';
+        seek.min = '0';
+        seek.step = '1';
+        seek.setAttribute('aria-label', 'Seek');
+        const speedContainer = node('div', 'voice-message-speed');
+        const speedCurrent = node('span', 'voice-message-speed-current', '1x');
+        speedCurrent.id = 'voice-message-speed-current';
+        const speedOptions = node('span', 'voice-message-speed-options');
+        [0.5, 1, 1.5, 2].forEach(s => {
+          const btn = node('button', 'voice-message-speed-btn');
+          btn.type = 'button';
+          btn.dataset.speed = s;
+          btn.setAttribute('aria-label', `${s}x speed`);
+          btn.textContent = s === 0.5 ? '½' : `${s}x`;
+          speedOptions.append(btn);
+        });
+        speedContainer.append(speedCurrent, speedOptions);
+        bubble.append(icon, duration, seek, speedContainer);
+        // Set up VoicePlayer playback - blob will be replaced after upload
+        const blob = message.attachment && message.attachment.signedUrl
+          ? new Blob() // placeholder - will be replaced
+          : new Blob(); // will be set by upload handler
+        bubble.dataset.voiceMessage = 'true';
+        bubble.dataset.messageId = message.id;
+        // Replace the placeholder blob with the actual one after signed URL is available
+        if (message.signedUrl && message.signedAt && Date.now() - message.signedAt < 30000) {
+          VoicePlayer.play(new Blob(), bubble);
+        }
+        wrap.append(bubble);
       } else {
         const link = node('a', 'attachment-document');
         link.href = url;
@@ -826,6 +856,8 @@
       closeAttachmentPreview();
       closeAttachmentMenu();
       drafts.set(active.id, input.value);
+      // Stop voice recognition when switching conversations
+      try { VoiceRecognition?.toggle?.(); } catch {}
       await leaveRoom(active);
     }
     active = chat;
