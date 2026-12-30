@@ -311,6 +311,23 @@ a{color:inherit;text-decoration:none}
 .voice-waveform{width:8px;height:30px;background:linear-gradient(180deg,var(--accent),var(--accent-2));border-radius:4px;margin:0 auto;transition:height .1s}
 .voice-timer{color:var(--muted);font-size:11px;margin-top:4px}
 .voice-message-bubble{
+.voice-interim{
+  position:fixed;
+  bottom:80px;
+  left:50%;
+  transform:translateX(-50%);
+  color:var(--muted);
+  font-size:12px;
+  background:rgba(13,31,49,.92);
+  padding:8px 14px;
+  border-radius:var(--radius-sm);
+  min-width:200px;
+  box-shadow:var(--shadow);
+  z-index:1000;
+  white-space:nowrap;
+}
+}
+.voice-message-bubble{
   flex-shrink:0;width:44px;height:44px;border-radius:12px;border:1px solid var(--line);background:#162a42;color:#9beaec;display:grid;place-items:center;position:relative;cursor:pointer;transition:background .15s, border-color .15s}
 .voice-message-bubble:hover{background:#1c3552;border-color:rgba(45,212,215,.2)}
 .voice-message-bubble:focus-visible{outline:2px solid rgba(45,212,215,.85);outline-offset:2px;border-radius:12px}

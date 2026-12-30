@@ -48,16 +48,24 @@ const VoiceRecognition = {
       const interimDisplay = $('voice-interim');
       if (interimDisplay) interimDisplay.textContent = interimText;
       if (finalText && this.isListening) {
-        // Insert at cursor position or at end of composer
+        // Insert at cursor position or at end of composer, preserving existing text
         const composer = $('compose');
         const selection = getSelectionText();
-        let textToInsert = selection ? selection + finalText : finalText;
-        // If there's existing text in composer, preserve it and insert at cursor
-        if (composer.dataset.existingText) {
-          textToInsert = composer.dataset.existingText + finalText;
+        if (selection) {
+          // Selection exists: insert transcription after the selected text
+          const before = composer.value.slice(0, composer.selectionStart);
+          const after = composer.value.slice(composer.selectionEnd);
+          composer.value = before + selection + finalText + after;
+        } else if (composer.value) {
+          // Has existing text: append transcription at end
+          composer.value = composer.value + finalText;
+        } else {
+          // No existing text: set transcription
+          composer.value = finalText;
         }
-        composer.value = textToInsert;
         composer.focus();
+        composer.selectionStart = composer.value.length;
+        composer.selectionEnd = composer.value.length;
       }
     };
     this.recognition.onend = () => {
