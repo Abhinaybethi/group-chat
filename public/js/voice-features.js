@@ -1,6 +1,7 @@
 /* Phase 25: Voice Communication */
 /* DOM helper */
 const $ = (id) => document.getElementById(id);
+
 /* SpeechRecognition controller */
 const VoiceRecognition = {
   recognition: null,
@@ -77,6 +78,9 @@ const VoiceRecognition = {
         micBtn.setAttribute('aria-pressed', 'false');
         micBtn.setAttribute('aria-label', 'Start voice typing');
       }
+      // Hide interim display when stopped
+      const interimDisplay = $('voice-interim');
+      if (interimDisplay) interimDisplay.textContent = '';
     };
   },
   toggle() {
@@ -162,14 +166,15 @@ const VoiceRecorder = {
       return;
     }
     const composer = $('compose');
-    // Create voice recording UI
+    // Create voice recording UI - hidden by default
     const existing = document.getElementById('voice-recorder-ui');
     if (existing) existing.remove();
     const ui = document.createElement('div');
     ui.id = 'voice-recorder-ui';
+    ui.style.display = 'none'; // Hidden by default
     ui.innerHTML = `
       <div class="voice-recorder-controls">
-        <button type="button" class="voice-btn voice-btn-start" id="voice-btn-start" aria-label="Start recording" hidden>Record</button>
+        <button type="button" class="voice-btn voice-btn-start" id="voice-btn-start" aria-label="Start recording">Record</button>
         <button type="button" class="voice-btn voice-btn-pause" id="voice-btn-pause" aria-label="Pause recording" hidden>Pause</button>
         <button type="button" class="voice-btn voice-btn-resume" id="voice-btn-resume" aria-label="Resume recording" hidden>Resume</button>
         <button type="button" class="voice-btn voice-btn-stop" id="voice-btn-stop" aria-label="Stop recording">Stop</button>
@@ -261,8 +266,8 @@ const VoiceRecorder = {
     clearInterval(this.timerInterval);
     if (this.onRecordingPause) this.onRecordingPause();
     const pauseBtn = $('voice-btn-pause');
-      const resumeBtn = $('voice-btn-resume');
-      const startBtn = $('voice-btn-start');
+    const resumeBtn = $('voice-btn-resume');
+    const startBtn = $('voice-btn-start');
     if (pauseBtn) { pauseBtn.hidden = true; pauseBtn.disabled = true; }
     if (resumeBtn) { resumeBtn.hidden = false; resumeBtn.disabled = false; }
     if (startBtn) { startBtn.hidden = false; startBtn.disabled = false; }
@@ -283,8 +288,8 @@ const VoiceRecorder = {
     if (this.onRecordingResume) this.onRecordingResume();
     showToast('Recording resumed', 'success');
     const pauseBtn = $('voice-btn-pause');
-      const resumeBtn = $('voice-btn-resume');
-      const startBtn = $('voice-btn-start');
+    const resumeBtn = $('voice-btn-resume');
+    const startBtn = $('voice-btn-start');
     if (pauseBtn) { pauseBtn.hidden = false; pauseBtn.disabled = false; }
     if (resumeBtn) { resumeBtn.hidden = true; resumeBtn.disabled = true; }
     if (startBtn) { startBtn.hidden = true; startBtn.disabled = true; }
@@ -313,10 +318,10 @@ const VoiceRecorder = {
   },
   _resetRecorderUI() {
     const startBtn = $('voice-btn-start');
-      const pauseBtn = $('voice-btn-pause');
-      const resumeBtn = $('voice-btn-resume');
-      const stopBtn = $('voice-btn-stop');
-      const cancelBtn = $('voice-btn-cancel');
+    const pauseBtn = $('voice-btn-pause');
+    const resumeBtn = $('voice-btn-resume');
+    const stopBtn = $('voice-btn-stop');
+    const cancelBtn = $('voice-btn-cancel');
     if (startBtn) { startBtn.hidden = false; startBtn.disabled = false; }
     if (pauseBtn) { pauseBtn.hidden = true; pauseBtn.disabled = true; }
     if (resumeBtn) { resumeBtn.hidden = true; resumeBtn.disabled = true; }
@@ -324,6 +329,9 @@ const VoiceRecorder = {
     if (cancelBtn) { cancelBtn.hidden = true; cancelBtn.disabled = true; }
     this.waveformEl.style.height = '0%';
     this.timerEl.textContent = '00:00';
+    // Hide the entire recorder UI when not recording
+    const ui = document.getElementById('voice-recorder-ui');
+    if (ui) ui.style.display = 'none';
   },
   dispose() {
     clearInterval(this.timerInterval);
@@ -334,6 +342,9 @@ const VoiceRecorder = {
     if (ui) ui.remove();
   }
 };
+
+/* Professional SVG microphone icon for voice messages */
+const VoiceMessageIcon = `<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M12 3l6.06 5.94L18 8l-5.94 6.06L12 21l5.94-6.06L18 16l-6.06 5.94L12 13 3 21l6.06 5.94L6 8l5.94-6.06L12 3z"/></svg>`;
 
 /* Voice message playback */
 const VoicePlayer = {
@@ -350,7 +361,7 @@ const VoicePlayer = {
       template.innerHTML = `
         <!-- Voice message playback template -->
         <div class="voice-message-bubble" role="button" tabindex="0" aria-label="Voice message">
-          <span class="voice-message-icon">🎤</span>
+          <span class="voice-message-icon">${VoiceMessageIcon}</span>
           <span class="voice-message-duration" id="voice-duration">00:00</span>
           <input type="range" class="voice-message-seek" min="0" step="1" aria-label="Seek">
           <div class="voice-message-speed">
