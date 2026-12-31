@@ -50,7 +50,9 @@ const VoiceRecognition = {
       const micBtn = $('voice-mic');
       const interimDisplay = $('voice-interim');
       if (interimDisplay) interimDisplay.textContent = interimText;
-      if (finalText && this.isListening) {
+      // Insert final text into composer (always, not gated by isListening)
+      // This ensures transcription persists even after recognition ends
+      if (finalText) {
         // Insert at cursor position or at end of composer, preserving existing text
         const composer = $('compose');
         const selection = getSelectionText();
@@ -72,6 +74,7 @@ const VoiceRecognition = {
       }
     };
     this.recognition.onend = () => {
+      // Do NOT clear composer value - preserve transcribed text
       this.isListening = false;
       const micBtn = $('voice-mic');
       if (micBtn) {
