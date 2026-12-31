@@ -1,4 +1,6 @@
 /* Phase 25: Voice Communication */
+/* DOM helper */
+const $ = (id) => document.getElementById(id);
 /* SpeechRecognition controller */
 const VoiceRecognition = {
   recognition: null,
