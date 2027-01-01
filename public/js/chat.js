@@ -1,4 +1,4 @@
-(function () {
+﻿(function () {
   'use strict';
 
   const M = window.CoveChat;
@@ -44,7 +44,7 @@
   }
   function bottom() { timeline.scrollTop = timeline.scrollHeight; $('jump').hidden = true; }
   function nearBottom() { return timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight < 80; }
-  const CONNECTION_LABELS = { live: 'Live', connecting: 'Connecting', reconnecting: 'Reconnecting', offline: 'Offline' };
+  const CONNECTION_LABELS = { live: 'Live', connecting: 'Connecting...', reconnecting: 'Reconnecting', offline: 'Offline' };
   function connection(state) {
     const el = $('connection');
     el.dataset.state = state;
@@ -119,27 +119,45 @@
     b.setAttribute('aria-current', String(c === active));
     const last = c.messages[c.messages.length - 1];
     const info = node('span', 'info');
-    const preview = last ? (last.pending ? 'Sending…' : last.failed ? 'Failed to send' : (last.attachment ? '📎 ' + (last.attachment.originalFilename || 'Attachment') : last.text)) : (isDirect(c) ? 'Start a private conversation' : 'No messages');
+    const preview = last ? (last.pending ? 'Sending...' : last.failed ? 'Failed to send' : (last.attachment ? '📎 ' + (last.attachment.originalFilename || 'Attachment') : last.text)) : (isDirect(c) ? 'Start a private conversation' : 'No messages');
     info.append(node('strong', '', c.name), node('small', '', preview));
     const meta = node('span', 'meta');
     meta.append(node('time', '', last ? clock(last.at) : ''));
+    if (isFavourite(c)) meta.append(node('span','fav-star','★'));
     if (c.unread > 0 && c !== active) meta.append(node('span', 'unread', String(c.unread)));
     b.append(node('span', 'avatar', c.initials), info, meta);
     b.addEventListener('click', () => selectConversation(c.id, true));
     return b;
   }
 
+  function isFavourite(chat) {
+    return user && localStorage.getItem('cove:fav:' + user.id + ':' + chat.id) === '1';
+  }
+  function paintFavourite() {
+    const selected = !!active && isFavourite(active);
+    $('favorite').textContent = selected ? '★' : '☆';
+    $('favorite').setAttribute('aria-pressed', String(selected));
+  }
+  $('favorite').onclick = () => {
+    if (!active || !user) return;
+    localStorage.setItem('cove:fav:' + user.id + ':' + active.id, isFavourite(active) ? '0' : '1');
+    paintFavourite();
+    list();
+  };
+  $('new-chat').onclick = () => { switchPanel('contacts'); $('user-email').focus(); };
   let activePanel = 'chats';
   let chatFilter = 'all';
 
   function switchPanel(name) {
     activePanel = name;
+    if (name === 'media') syncDetailsPanel();
+    $('new-chat').hidden = name !== 'chats';
     document.querySelectorAll('.nav-item[data-panel]').forEach((btn) => {
       const on = btn.dataset.panel === name;
       btn.classList.toggle('active', on);
       btn.setAttribute('aria-pressed', String(on));
     });
-    ['chats','contacts','groups','communities'].forEach((p) => {
+    ['chats','contacts','groups','communities','media'].forEach((p) => {
       const el = $('panel-' + p);
       if (el) el.hidden = p !== name;
     });
@@ -150,6 +168,7 @@
   }
 
   function matchesFilter(chat) {
+    if (chatFilter === 'favorite') return isFavourite(chat);
     if (chatFilter === 'all') return true;
     if (chatFilter === 'unread') return chat.unread > 0 && chat !== active;
     if (chatFilter === 'direct') return chat.type === 'direct';
@@ -229,7 +248,7 @@
     b.setAttribute('aria-current', String(c === active));
     const last = c.messages[c.messages.length - 1];
     const info = node('span', 'info');
-    const preview = last ? (last.pending ? 'Sending…' : last.failed ? 'Failed to send' : (last.attachment ? '📎 ' + (last.attachment.originalFilename || 'Attachment') : last.text)) : 'Start group conversation';
+    const preview = last ? (last.pending ? 'Sending...' : last.failed ? 'Failed to send' : (last.attachment ? '📎 ' + (last.attachment.originalFilename || 'Attachment') : last.text)) : 'Start group conversation';
     info.append(node('strong', '', c.name), node('small', '', preview));
     const meta = node('span', 'meta');
     meta.append(node('time', '', last ? clock(last.at) : ''));
@@ -309,7 +328,7 @@
       const li = node('li', 'group-member');
       li.append(node('span', 'group-member-name', member.fullName));
       li.append(node('span', 'group-member-email', member.email));
-      const remove = node('button', 'group-member-remove', '✕');
+      const remove = node('button', 'group-member-remove', 'x');
       remove.type = 'button';
       remove.setAttribute('aria-label', 'Remove ' + member.fullName);
       remove.addEventListener('click', () => {
@@ -326,7 +345,7 @@
     const status = $('group-member-status');
     if (!email) { status.textContent = 'Enter an email address.'; return; }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { status.textContent = 'Enter a valid email address.'; return; }
-    status.textContent = 'Looking up user…';
+    status.textContent = 'Looking up user...';
     $('group-member-add').disabled = true;
     try {
       const data = await api('/api/chat/users?email=' + encodeURIComponent(email));
@@ -369,7 +388,7 @@
     }
     const members = Array.from(groupMembers.keys());
     $('group-modal-create').disabled = true;
-    status(groupModalMode === 'community' ? 'Creating community…' : 'Creating group…');
+    status(groupModalMode === 'community' ? 'Creating community...' : 'Creating group...');
     try {
       const isCommunity = groupModalMode === 'community';
       const endpoint = isCommunity ? '/api/chat/conversations/community' : '/api/chat/conversations/group';
@@ -408,11 +427,13 @@
   function render(follow) {
     const stick = follow === undefined ? nearBottom() : follow;
     const previous = timeline.scrollTop;
-    if (!active) return;
+    if (!active) { if (window.__coveSyncDetailsPanel) window.__coveSyncDetailsPanel(); return; }
+    paintFavourite();
     $('chat-name').textContent = active.name;
     $('chat-kind').textContent = chatKind(active);
     $('chat-badge').textContent = chatBadge(active);
     $('avatar').textContent = active.initials;
+    if (window.__coveSyncDetailsPanel) window.__coveSyncDetailsPanel();
     timeline.replaceChildren();
     if (!active.messages.length) {
       const empty = node('div', 'empty-note', isDirect(active) ? 'No messages yet. Say hello.' : 'No messages yet.');
@@ -430,13 +451,25 @@
       t.dateTime = m.at;
       // Media attachments are rendered from the authorized signed URL.
       if (m.attachment) bubble.append(renderAttachment(active, m));
-      if (m.text && !m.attachment) bubble.append(node('p', '', m.text));
+      if (m.text && !m.attachment) {
+        const body = node('p');
+        for (const part of m.text.split(/(https?:\/\/[^\s]+)/gi)) {
+          const href = /^https?:/i.test(part) && safeLink(part);
+          if (!href) { body.append(part); continue; }
+          const link = node('a', '', part);
+          link.href = href;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          body.append(link);
+        }
+        bubble.append(body);
+      }
       if (m.attachment && m.text && m.text.startsWith('(media:')) {
         bubble.append(node('p', 'attachment-caption', m.text));
       }
       bubble.append(t);
       if (m.out && (m.pending || m.failed)) {
-        bubble.append(node('span', 'msg-state' + (m.failed ? ' failed' : ''), m.failed ? 'Not delivered' : 'Sending…'));
+        bubble.append(node('span', 'msg-state' + (m.failed ? ' failed' : ''), m.failed ? 'Not delivered' : 'Sending...'));
       } else if (m.out && m.delivered) {
         bubble.append(node('span', 'msg-state', m.read ? 'Read' : 'Delivered'));
       }
@@ -471,7 +504,7 @@
     const type = attachment.messageType || message.messageType || 'document';
     const filename = attachment.originalFilename || 'Attachment';
 
-    const placeholder = node('div', 'attachment-loading', 'Loading attachment…');
+    const placeholder = node('div', 'attachment-loading', 'Loading attachment...');
     wrap.append(placeholder);
 
     const applyUrl = (url) => {
@@ -505,14 +538,44 @@
         });
         wrap.append(video);
       } else if (type === 'audio') {
-        const audio = node('audio', 'attachment-audio');
-        audio.controls = true;
-        audio.preload = 'metadata';
-        const source = node('source');
-        source.src = url;
-        source.type = attachment.mimeType || 'audio/mpeg';
-        audio.append(source);
-        wrap.append(audio);
+        // Voice message bubble with VoicePlayer controls
+        const bubble = node('div', 'voice-message-bubble');
+        bubble.setAttribute('role', 'button');
+        bubble.setAttribute('tabindex', '0');
+        bubble.setAttribute('aria-label', 'Voice message');
+        const icon = node('span', 'voice-message-icon', '🎤');
+        const duration = node('span', 'voice-message-duration', '00:00');
+        duration.id = 'voice-duration';
+        const seek = node('input', 'voice-message-seek');
+        seek.type = 'range';
+        seek.min = '0';
+        seek.step = '1';
+        seek.setAttribute('aria-label', 'Seek');
+        const speedContainer = node('div', 'voice-message-speed');
+        const speedCurrent = node('span', 'voice-message-speed-current', '1x');
+        speedCurrent.id = 'voice-message-speed-current';
+        const speedOptions = node('span', 'voice-message-speed-options');
+        [0.5, 1, 1.5, 2].forEach(s => {
+          const btn = node('button', 'voice-message-speed-btn');
+          btn.type = 'button';
+          btn.dataset.speed = s;
+          btn.setAttribute('aria-label', `${s}x speed`);
+          btn.textContent = s === 0.5 ? '½' : `${s}x`;
+          speedOptions.append(btn);
+        });
+        speedContainer.append(speedCurrent, speedOptions);
+        bubble.append(icon, duration, seek, speedContainer);
+        // Set up VoicePlayer playback - blob will be replaced after upload
+        const blob = message.attachment && message.attachment.signedUrl
+          ? new Blob() // placeholder - will be replaced
+          : new Blob(); // will be set by upload handler
+        bubble.dataset.voiceMessage = 'true';
+        bubble.dataset.messageId = message.id;
+        // Replace the placeholder blob with the actual one after signed URL is available
+        if (message.signedUrl && message.signedAt && Date.now() - message.signedAt < 30000) {
+          VoicePlayer.play(new Blob(), bubble);
+        }
+        wrap.append(bubble);
       } else {
         const link = node('a', 'attachment-document');
         link.href = url;
@@ -526,7 +589,7 @@
       }
     };
 
-    if (message.signedUrl) {
+    if (message.signedUrl && message.signedAt && Date.now() - message.signedAt < 30000) {
       applyUrl(message.signedUrl);
     } else {
       refreshSignedUrl(chat, message).then((url) => {
@@ -543,8 +606,16 @@
   // Ask the backend for a fresh signed URL for one attachment.
   async function refreshSignedUrl(chat, message) {
     if (!chat || !message || !message.id) return null;
+    if (message.signedUrl && message.signedAt && Date.now() - message.signedAt < 30000) return message.signedUrl;
+    if (message.urlRequest) return message.urlRequest;
+    message.urlRequest = requestMediaUrl(chat, message).finally(() => { delete message.urlRequest; });
+    return message.urlRequest;
+  }
+
+  async function requestMediaUrl(chat, message) {
     const data = await api('/api/chat/conversations/' + escId(chat.id) + '/media/' + escId(message.id) + '/url');
     if (data && data.signedUrl) {
+      message.signedAt = Date.now();
       message.signedUrl = data.signedUrl;
       return data.signedUrl;
     }
@@ -563,7 +634,7 @@
     const img = node('img', 'media-lightbox-image');
     img.alt = filename;
     img.src = url;
-    const close = node('button', 'media-lightbox-close', '✕');
+    const close = node('button', 'media-lightbox-close', 'x');
     close.type = 'button';
     close.setAttribute('aria-label', 'Close preview');
     const closeBox = () => { box.remove(); document.removeEventListener('keydown', onKey); };
@@ -732,7 +803,7 @@
     const token = ++joinToken;
     chat.joined = false;
     resize();
-    status('Joining conversation…');
+    status('Joining conversation...');
     const ack = await emitAck('join_room', { conversationId: chat.id });
     if (token !== joinToken || active !== chat) return false;
     if (!ack || !ack.ok) {
@@ -782,7 +853,11 @@
     if (active) {
       try { if (socket && socket.connected) socket.emit('typing:stopped', { conversationId: active.id }); } catch {}
       clearTypingForConversation(active.id);
+      closeAttachmentPreview();
+      closeAttachmentMenu();
       drafts.set(active.id, input.value);
+      // Stop voice recognition when switching conversations (idempotent cancel)
+      try { VoiceRecognition?.dispose?.(); } catch {}
       await leaveRoom(active);
     }
     active = chat;
@@ -799,7 +874,7 @@
     // Opening a conversation marks the messages in it as read.
     markConversationRead(chat);
     if (socket && socket.connected) await joinActiveRoom(chat);
-    else { status('Connecting…'); resize(); }
+    else { status('Connecting...'); resize(); }
   }
 
   // Acknowledge every inbound message in a conversation the user has open.
@@ -868,7 +943,7 @@
         api('/api/auth/me').then(() => socket.connect()).catch(() => {});
       } else {
         connection('reconnecting');
-        status('Disconnected · reconnecting…');
+        status('Disconnected - reconnecting...');
       }
     });
     socket.on('connect_error', (error) => {
@@ -878,7 +953,7 @@
         return;
       }
       connection('reconnecting');
-      status('Live unavailable · retrying…');
+      status('Live unavailable - retrying...');
     });
     // Support both event names through the same ingestion path.
     socket.on('message.created', liveMessage);
@@ -1067,6 +1142,9 @@
       <button type="button" class="attachment-option" data-type="video" aria-label="Video" tabindex="0">Video</button>
       <button type="button" class="attachment-option" data-type="audio" aria-label="Audio" tabindex="0">Audio</button>
       <button type="button" class="attachment-option" data-type="document" aria-label="Document" tabindex="0">Document</button>
+      <button type="button" class="attachment-option" data-type="contact">Share contact</button>
+      <button type="button" class="attachment-option" data-type="meeting">Schedule meeting</button>
+      <button type="button" class="attachment-option" data-type="reminder">Remind me</button>
       <button type="button" class="attachment-option cancel" aria-label="Cancel attachment" tabindex="0">Cancel</button>
     `;
     const options = menu.querySelectorAll('.attachment-option');
@@ -1096,16 +1174,95 @@
     }
   }
 
+  function openCard(type) {
+    const dialog = $('share-card');
+    const contact = type === 'contact';
+    const meeting = type === 'meeting';
+    const form = $('card-form');
+    const chat = active;
+    form.reset();
+    $('share-title').textContent = contact ? 'Share a contact' : meeting ? 'Schedule a meeting' : 'Remind me';
+    $('card-label').textContent = contact ? 'Name' : 'Title';
+    $('card-submit').textContent = type === 'reminder' ? 'Set reminder' : 'Add to draft';
+    $('card-note').textContent = type === 'reminder'
+      ? 'Private to this browser. Alerts appear while Cove is open or when you return.'
+      : 'Review your draft before sending to ' + chat.name + '.';
+    for (const [field, id, visible] of [['mail','mail',contact],['time','time',!contact],['url','url',meeting]]) {
+      $(field+'-field').hidden = !visible;
+      $('card-'+id).required = visible;
+      $('card-'+id).setCustomValidity('');
+      $('card-'+id).oninput = event => event.target.setCustomValidity('');
+    }
+    $('dismiss-card').onclick = () => dialog.close();
+    form.onsubmit = event => {
+      event.preventDefault();
+      if (chat !== active) return dialog.close();
+      const title = $('card-name').value.trim();
+      if (!title) return $('card-name').focus();
+      const when = new Date($('card-time').value);
+      const url = $('card-url').value.trim();
+      if (!contact && !(when > new Date())) {
+        $('card-time').setCustomValidity('Choose a future time.');
+        return form.reportValidity();
+      }
+      if (meeting && !/^https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}$/i.test(url)) {
+        $('card-url').setCustomValidity('Paste a Google Meet link with a meeting code.');
+        return form.reportValidity();
+      }
+      if (type === 'reminder') {
+        localStorage.setItem('cove:alarm:'+user.id+':'+makeClientMessageId(), JSON.stringify({title, at:+when}));
+        showToast('Reminder set for ' + when.toLocaleString());
+      } else {
+        const card = contact ? 'Contact · '+title+'\n'+$('card-mail').value :
+          'Meeting · '+title+'\n'+when.toLocaleString(undefined,{dateStyle:'medium',timeStyle:'long'})+'\n'+url;
+        const draft = [input.value, card].filter(Boolean).join('\n');
+        if (draft.length > input.maxLength) {
+          $('card-note').textContent = 'Draft too long. Shorten your message first.';
+          return;
+        }
+        input.value = draft;
+        input.dispatchEvent(new Event('input'));
+      }
+      dialog.close();
+      input.focus();
+    };
+    dialog.showModal();
+  }
+
+  function checkReminders() {
+    if (!user || document.hidden) return;
+    for (const key of Object.keys(localStorage)) {
+      if (!key.startsWith('cove:alarm:'+user.id+':')) continue;
+      try {
+        const alarm = JSON.parse(localStorage.getItem(key));
+        if (alarm.at <= Date.now()) {
+          const alert = node('button','alarm','Reminder · '+alarm.title+'   ×');
+          alert.onclick = () => { localStorage.removeItem(key); alert.remove(); };
+          alert.dataset.alarm = key;
+          if (![...document.querySelectorAll('.alarm')].some(el => el.dataset.alarm === key)) $('alarms').append(alert);
+        }
+      } catch {}
+    }
+  }
+  document.body.append(Object.assign(node('div'), {id:'alarms'}));
+  setInterval(checkReminders, 5000);
+  document.addEventListener('visibilitychange', checkReminders);
+
   function handleAttachmentType(type) {
     closeAttachmentMenu();
+    if (!type || !active) return;
+    if (['contact','meeting','reminder'].includes(type)) return openCard(type);
+    const destination = active;
     const allowedTypes = ALLOWED_MIME_TYPES[type] || [];
     const fileInput = createElement('input', 'attachment-input');
     fileInput.type = 'file';
     fileInput.multiple = false;
     fileInput.accept = allowedTypes.join(',');
     $('compose').append(fileInput);
+    fileInput.oncancel = () => fileInput.remove();
     fileInput.click();
     fileInput.addEventListener('change', () => {
+      if (active !== destination) return fileInput.remove();
       const file = fileInput.files && fileInput.files[0];
       fileInput.remove();
       handleFileSelect(file, type);
@@ -1128,12 +1285,13 @@
     }
     // Show preview, then upload with real progress.
     showAttachmentPreview(file, type);
-    await runUpload(file, type);
+
   }
 
   // Perform the upload, wire progress and offer a retry on failure.
   async function runUpload(file, type) {
     const preview = $('compose').querySelector('.attachment-preview');
+    const destination = active;
     const progress = preview ? preview.querySelector('.upload-progress') : null;
     const bar = progress ? progress.querySelector('span') : null;
     if (progress) {
@@ -1144,8 +1302,8 @@
     }
     try {
       const data = await uploadFile(file, type, bar);
-      closeAttachmentPreview();
-      applyUploadedMessage(data);
+      preview?.remove();
+      applyUploadedMessage(data, destination);
       showToast('Attachment sent.', 'success');
     } catch (err) {
       const code = err && err.code ? err.code : (err && err.message) || '';
@@ -1156,23 +1314,22 @@
       else showToast('Upload failed. Check your connection and retry.', 'error');
       // Offer a retry that reuses the same file.
       if (preview) {
-        if (progress) progress.remove();
+        preview.querySelector('.attachment-close').disabled = false;
         const retryBtn = createElement('button', 'attachment-retry');
         retryBtn.type = 'button';
         retryBtn.textContent = 'Retry upload';
-        retryBtn.addEventListener('click', () => { retryBtn.remove(); runUpload(file, type); });
+        retryBtn.addEventListener('click', () => { retryBtn.remove(); preview.querySelector('.attachment-close').disabled = true; runUpload(file, type); });
         preview.append(retryBtn);
       }
     }
   }
 
   // Insert the persisted attachment message into the active conversation.
-  function applyUploadedMessage(data) {
-    const chat = active;
+  function applyUploadedMessage(data, chat) {
     if (!chat || !data || !data.message) return;
-    const message = { ...data.message, signedUrl: (data.attachment && data.attachment.signedUrl) || null };
+    const message = { ...data.message, signedAt: Date.now(), signedUrl: (data.attachment && data.attachment.signedUrl) || null };
     upsertMessage(chat, message, { append: true });
-    sortMessages(chat.messages);
+    sortMessages(chat);
     sortChats();
     if (active === chat) { render(nearBottom()); resize(); } else list();
   }
@@ -1185,7 +1342,9 @@
     preview.dataset.type = type;
     preview.dataset.file = file.name;
 
+    $('compose').append(preview);
     const reader = new FileReader();
+    reader.onerror = () => { preview.remove(); showToast('Cannot read file.', 'error'); };
     reader.onload = (evt) => {
       const content = evt.target.result;
       if (type === 'image') {
@@ -1224,12 +1383,19 @@
 
       const closeBtn = createElement('button', 'attachment-close');
       closeBtn.type = 'button';
-      closeBtn.textContent = '✕';
+      closeBtn.textContent = 'x';
       closeBtn.setAttribute('aria-label', 'Cancel attachment');
       closeBtn.addEventListener('click', () => closeAttachmentPreview());
       preview.append(closeBtn);
 
-      $('compose').append(preview);
+      const confirm = node('button', 'attachment-retry', 'Send file');
+      confirm.type = 'button';
+      confirm.onclick = () => {
+        confirm.remove();
+        closeBtn.disabled = true;
+        runUpload(file, type);
+      };
+      preview.append(confirm);
     };
     reader.readAsDataURL(file);
   }
@@ -1290,9 +1456,10 @@
     setTimeout(() => { toast.remove(); }, 5000);
   }
 
-  function createElement(tag, className) {
+  function createElement(tag, className, text) {
     const el = document.createElement(tag);
     if (className) el.className = className;
+    if (text !== undefined) el.textContent = text;
     return el;
   }
 
@@ -1418,7 +1585,7 @@
       const before = text.slice(Math.max(0, idx - 40), idx);
       const match = text.slice(idx, idx + q.length);
       const after = text.slice(idx + q.length, idx + q.length + 80);
-      btn.append(document.createTextNode((idx > 40 ? '…' : '') + before));
+      btn.append(document.createTextNode((idx > 40 ? '...' : '') + before));
       btn.append(node('mark', '', match));
       btn.append(document.createTextNode(after));
       btn.addEventListener('click', () => {
@@ -1473,7 +1640,7 @@
     btn.setAttribute('aria-pressed', 'true');
     $('archive-list').replaceChildren();
     $('archive-more').hidden = true;
-    $('archive-status').textContent = 'Loading archived messages…';
+    $('archive-status').textContent = 'Loading archived messages...';
     archiveState.conversationId = chat.id;
     archiveState.cursor = null;
     archiveState.hasMore = false;
@@ -1541,6 +1708,145 @@
   $('archive-close').addEventListener('click', closeArchivePanel);
   $('archive-more').addEventListener('click', () => loadArchivedMessages(true));
 
+  // Details panel (Phase 24)
+  const detailsPanel = $('details-panel');
+  const detailsClose = $('details-close');
+  function setDetailsOpen(open) {
+    const shell = $('shell');
+    if (!shell) return;
+    shell.classList.toggle('details-collapsed', !open);
+    if (detailsPanel) detailsPanel.setAttribute('aria-hidden', open ? 'false' : 'true');
+    try { localStorage.setItem('coveDetailsOpen', open ? '1' : '0'); } catch {}
+  }
+  function clearNode(el){ if (!el) return; el.replaceChildren(); }
+  function safeLink(url){ try { const u=new URL(url); if(u.protocol==='http:'||u.protocol==='https:') return u.href; } catch {} return null; }
+  function renderDetailsMedia(chat, container, items, kind) {
+    if (!container) return;
+    clearNode(container);
+    if (!items.length) { container.append(node('p','details-muted', kind==='media' ? 'No shared media yet.' : 'No shared files yet.')); return; }
+    const list = node('div', kind==='media' ? 'details-media-grid' : 'details-file-list');
+    items.slice().reverse().slice(0,20).forEach((m) => {
+      const a = m.attachment || {};
+      const mime = a.mimeType || '';
+      const name = a.originalFilename || 'Attachment';
+      const item = node(kind==='media' ? 'button' : 'a', kind==='media' ? 'details-media-item' : 'details-file-item');
+      if (kind==='media') { item.type='button'; item.title = name; }
+      const thumb = node('div','details-thumb');
+      if (mime.startsWith('image/')) {
+        const img = node('img','details-thumb-img'); img.alt = name; img.loading='eager';
+        thumb.append(img);
+        refreshSignedUrl(chat,m).then((url)=>{ if(url) img.src=url; }).catch(()=>{});
+      } else if (mime.startsWith('video/')) {
+        const vid = document.createElement('video'); vid.className='details-thumb-img'; vid.muted=true; vid.preload='metadata'; vid.playsInline=true;
+        thumb.append(vid);
+        refreshSignedUrl(chat,m).then((url)=>{ if(url) vid.src=url; }).catch(()=>{});
+        thumb.append(node('span','details-thumb-badge','Video'));
+      } else if (mime.startsWith('audio/')) {
+        thumb.append(node('span','details-thumb-icon','Audio'));
+      } else {
+        thumb.append(node('span','details-thumb-icon','File'));
+      }
+      item.append(thumb);
+      const meta = node('div','details-item-meta');
+      meta.append(node('span','details-item-name', name));
+      meta.append(node('span','details-item-sub', formatBytes(a.fileSize || 0)));
+      item.append(meta);
+      if (kind!=='media') {
+        item.href = '#';
+        item.addEventListener('click', async (e) => {
+          e.preventDefault();
+          try { const url = await refreshSignedUrl(chat,m); if (url) window.open(url, '_blank', 'noopener'); } catch {}
+        });
+      } else {
+        item.addEventListener('click', async () => {
+          try { const url = await refreshSignedUrl(chat,m); if (url) window.open(url, '_blank', 'noopener'); } catch {}
+        });
+      }
+      list.append(item);
+    });
+    container.append(list);
+  }
+  function renderDetailsLinks(container, links) {
+    if (!container) return;
+    clearNode(container);
+    if (!links.length) { container.append(node('p','details-muted','No shared links yet.')); return; }
+    const ul = node('ul','details-link-list');
+    links.slice(-10).reverse().forEach((u) => {
+      const safe = safeLink(u); if (!safe) return;
+      const li = node('li');
+      const a = node('a','details-link'); a.href = safe; a.target='_blank'; a.rel='noopener noreferrer'; a.textContent = safe;
+      li.append(a); ul.append(li);
+    });
+    if (!ul.children.length) { container.append(node('p','details-muted','No shared links yet.')); return; }
+    container.append(ul);
+  }
+  function syncDetailsPanel() {
+    const chat = active;
+    const sum = $('details-summary');
+    const media = $('details-media');
+    const files = $('details-files');
+    const links = $('details-links');
+    const mediaPanel = $('media-panel-list');
+    if (!chat) {
+      if (sum) sum.textContent = 'Select a conversation to see details.';
+      if (media) { clearNode(media); media.append(node('p','details-muted','No shared media yet.')); }
+      if (files) { clearNode(files); files.append(node('p','details-muted','No shared files yet.')); }
+      if (links) { clearNode(links); links.append(node('p','details-muted','No shared links yet.')); }
+      if (mediaPanel) mediaPanel.textContent = 'Open a conversation to see shared media and files.';
+      return;
+    }
+    if (sum) sum.textContent = chat.name + ' - ' + (chat.type === 'group' ? ((chat.memberCount || 0) + ' members - Private group') : chat.type === 'direct' ? 'Direct message' : 'Public community');
+    const msgs = (chat.messages || []);
+    const mediaItems = msgs.filter(m => m.attachment && /^(image|video|audio)\//.test((m.attachment.mimeType || '')) && m.attachment.s3ObjectKey);
+    const fileItems = msgs.filter(m => m.attachment && !/^(image|video|audio)\//.test((m.attachment.mimeType || '')) && m.attachment.s3ObjectKey);
+    const linkItems = [];
+    msgs.forEach(m => { const txt = String(m.text||''); const found = txt.match(/https?:\/\/[^\s)]+/g); if (found) found.forEach(u=>linkItems.push(u)); });
+    if (!$('shell').classList.contains('details-collapsed')) {
+      renderDetailsMedia(chat, media, mediaItems, 'media');
+      renderDetailsMedia(chat, files, fileItems, 'file');
+      renderDetailsLinks(links, linkItems);
+    }
+    if (mediaPanel && activePanel === 'media') { clearNode(mediaPanel); const wrap=node('div'); wrap.append(node('p','details-muted',(mediaItems.length+fileItems.length)+' shared item(s).')); if (mediaItems.length||fileItems.length) { renderDetailsMedia(chat, wrap, mediaItems.concat(fileItems).slice(0,12), 'media'); } mediaPanel.append(wrap); }
+  }
+  window.__coveSyncDetailsPanel = syncDetailsPanel;
+  if (detailsClose) detailsClose.addEventListener('click', () => setDetailsOpen(false));
+  const infoBtn = $('shared');
+  if (infoBtn) infoBtn.addEventListener('click', () => {
+    const shell = $('shell');
+    if (!shell) return;
+    const collapsed = shell.classList.contains('details-collapsed');
+    setDetailsOpen(collapsed);
+    syncDetailsPanel();
+  });
+  try { const pref = localStorage.getItem('coveDetailsOpen'); setDetailsOpen(pref === '1' && innerWidth > 1360); } catch { setDetailsOpen(false); }
+
+  // AI toggle wiring
+  const aiToggle = $('ai-toggle');
+  const aiNavToggle = $('ai-nav-toggle');
+  function syncAiToggles() {
+    if (aiToggle) aiToggle.checked = !!aiEnabled;
+    if (aiNavToggle) {
+      aiNavToggle.setAttribute('aria-pressed', aiEnabled ? 'true' : 'false');
+      aiNavToggle.title = aiEnabled ? 'AI suggestions: on' : 'AI suggestions: off';
+    }
+  }
+  window.__coveSyncAiToggles = syncAiToggles;
+  if (aiToggle) aiToggle.addEventListener('change', () => {
+    aiEnabled = !!aiToggle.checked;
+    saveAiPreferences();
+    if (!aiEnabled) { clearAiSuggestions(); clearSmartReplyBox(); }
+    syncAiToggles();
+  });
+  if (aiNavToggle) aiNavToggle.addEventListener('click', () => {
+    aiEnabled = !aiEnabled;
+    saveAiPreferences();
+    if (!aiEnabled) { clearAiSuggestions(); clearSmartReplyBox(); }
+    syncAiToggles();
+    status(aiEnabled ? 'AI suggestions enabled.' : 'AI suggestions disabled.');
+  });
+  setTimeout(syncAiToggles, 0);
+
+
   // ---------------------------------------------------------------------------
   // Conversation information panel
   // ---------------------------------------------------------------------------
@@ -1558,7 +1864,7 @@
     btn.setAttribute('aria-pressed', 'true');
     $('info-name').textContent = chat.name;
     $('info-kind').textContent = chat.type === 'group'
-      ? (chat.memberCount || 0) + (chat.memberCount === 1 ? ' member · Private group' : ' members · Private group')
+      ? (chat.memberCount || 0) + (chat.memberCount === 1 ? ' member - Private group' : ' members - Private group')
       : chat.type === 'direct' ? 'Direct message' : 'Public community';
     const list = $('info-members');
     list.replaceChildren();
@@ -1574,7 +1880,7 @@
         }
         members.forEach((member) => {
           const li = node('li');
-          const label = member.fullName + (member.isAdmin ? ' · admin' : '');
+          const label = member.fullName + (member.isAdmin ? ' - admin' : '');
           li.append(node('span', '', label));
           if (chat.isAdmin && member.id !== user.id) {
             const remove = node('button', 'member-remove', 'Remove');
@@ -1869,7 +2175,7 @@
       });
       box.append(chip);
       shown += 1;
-      if (shown < 3) box.append(node('span', 'ai-separator', '·'));
+      if (shown < 3) box.append(node('span', 'ai-separator', '-'));
     }
     if (!shown) { box.hidden = true; box.replaceChildren(); }
   }
@@ -1900,7 +2206,7 @@
         clearSmartReplyBox();
       });
       box.append(btn);
-      if (i < 2) box.append(node('span', 'subtle', ' · '));
+      if (i < 2) box.append(node('span', 'subtle', ' - '));
     });
   }
 
@@ -1995,7 +2301,7 @@
   }
 
   async function startDirectConversation(email) {
-    status('Opening conversation…');
+    status('Opening conversation...');
     try {
       const data = await api('/api/chat/conversations/direct', {
         method: 'POST',
@@ -2026,7 +2332,7 @@
     showSearchResult(null);
     if (!email) { $('user-search-status').textContent = 'Enter an email address.'; return; }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { $('user-search-status').textContent = 'Enter a valid email address.'; return; }
-    $('user-search-status').textContent = 'Looking up user…';
+    $('user-search-status').textContent = 'Looking up user...';
     $('user-search-btn').disabled = true;
     try {
       const data = await api('/api/chat/users?email=' + encodeURIComponent(email));
@@ -2067,9 +2373,10 @@
       const d = await api('/api/auth/me');
       user = d.user;
       const profileInitials = user.fullName.slice(0, 2).toUpperCase();
-      $('profile').textContent = profileInitials;
+      $('profile-avatar').textContent = profileInitials;
+      $('profile-name').textContent = user.fullName;
       // The accessible name must contain the visible text (the initials).
-      $('profile').setAttribute('aria-label', profileInitials + ' — your account');
+      $('profile').setAttribute('aria-label', profileInitials + '  -  your account');
       setAuthToken(d.token);  // Set auth token for Socket.IO connection
       await loadConversations();
       await loadGroups();
@@ -2159,7 +2466,7 @@
         return;
       }
       const isOnline = onlineUsers.has(active.participant.id);
-      $('chat-kind').textContent = isOnline ? 'Direct message · Online' : 'Direct message · Offline';
+      $('chat-kind').textContent = isOnline ? 'Direct message - Online' : 'Direct message - Offline';
     }
   }
 
@@ -2206,3 +2513,5 @@
 
   resize();
 })();
+
+

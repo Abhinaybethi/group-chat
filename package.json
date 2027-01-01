@@ -6,6 +6,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
+    "local": "node scripts/local.cjs",
     "dev": "node --watch server.js",
     "test": "jest",
     "test:watch": "jest --watch"

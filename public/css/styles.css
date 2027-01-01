@@ -4,30 +4,29 @@
    ========================================================================== */
 
 :root {
-  --bg: #0b141a;
-  --surface: #111b21;
-  --input: #202c33;
-  --accent: #00a884;
-  --accent-bright: #0cc79c;
-  --accent-ink: #041711;
-  --accent-soft: rgba(0, 168, 132, 0.1);
-  --accent-line: rgba(0, 168, 132, 0.3);
-  --text: #e9edef;
-  --text-soft: #c8d4d8;
-  --muted: #8696a0;
-  --line: rgba(233, 237, 239, 0.09);
-  --line-strong: rgba(233, 237, 239, 0.16);
-  --danger: #ff7b86;
+  --bg: #071827;
+  --surface: #11243a;
+  --input: #162b42;
+  --accent: #2DD4D7;
+  --accent-bright: #5ee6e8;
+  --accent-ink: #04242a;
+  --accent-soft: rgba(45, 212, 215, 0.1);
+  --accent-line: rgba(45, 212, 215, 0.28);
+  --text: #F1F5F9;
+  --text-soft: #c8d7e3;
+  --muted: #94A3B8;
+  --line: rgba(38, 59, 80, 0.9);
+  --line-strong: rgba(148, 163, 184, 0.22);
+  --danger: #ff8d96;
   --danger-soft: rgba(255, 123, 134, 0.1);
   --warning: #f5c26b;
   --radius-sm: 10px;
   --radius-md: 13px;
   --radius-lg: 18px;
   --radius-xl: 26px;
-  --font-sans: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system,
-    "Helvetica Neue", Arial, sans-serif;
+  --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --shadow-card: 0 28px 80px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  --shadow-card: 0 24px 70px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.03);
 }
 
 *,
@@ -44,7 +43,7 @@ html {
 body {
   margin: 0;
   min-height: 100%;
-  background: var(--bg);
+  background: radial-gradient(1000px 600px at 10% -10%, rgba(45,212,215,.10), transparent 55%), radial-gradient(900px 600px at 90% 0%, rgba(139,92,246,.10), transparent 55%), var(--bg);
   color: var(--text);
   font-family: var(--font-sans);
   font-size: 16px;
@@ -73,7 +72,7 @@ a {
 }
 
 ::selection {
-  background: rgba(0, 168, 132, 0.35);
+  background: rgba(45, 212, 215, 0.35);
   color: #ffffff;
 }
 
@@ -150,8 +149,8 @@ a {
   inset: 0;
   z-index: -2;
   background:
-    radial-gradient(920px 620px at 6% -4%, rgba(0, 168, 132, 0.17), transparent 62%),
-    radial-gradient(760px 520px at 108% 102%, rgba(0, 168, 132, 0.09), transparent 66%),
+    radial-gradient(920px 620px at 6% -4%, rgba(45, 212, 215, 0.17), transparent 62%),
+    radial-gradient(760px 520px at 108% 102%, rgba(45, 212, 215, 0.09), transparent 66%),
     linear-gradient(158deg, #131e25 0%, #111b21 42%, #0c161c 100%);
 }
 
@@ -191,7 +190,7 @@ a {
   width: 42px;
   height: 42px;
   flex: none;
-  filter: drop-shadow(0 8px 18px rgba(0, 168, 132, 0.22));
+  filter: drop-shadow(0 8px 18px rgba(45, 212, 215, 0.22));
 }
 
 .brand__mark svg {
@@ -265,7 +264,7 @@ a {
   height: 6px;
   border-radius: 50%;
   background: var(--accent);
-  box-shadow: 0 0 14px rgba(0, 168, 132, 0.9);
+  box-shadow: 0 0 14px rgba(45, 212, 215, 0.9);
 }
 
 .brand-panel__title {
@@ -317,7 +316,7 @@ a {
   width: 260px;
   height: 260px;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(0, 168, 132, 0.14), transparent 68%);
+  background: radial-gradient(circle, rgba(45, 212, 215, 0.14), transparent 68%);
   pointer-events: none;
 }
 
@@ -339,7 +338,7 @@ a {
   height: 38px;
   flex: none;
   border-radius: 50%;
-  background: linear-gradient(135deg, #00a884, #7fe3c8);
+  background: linear-gradient(135deg, #2DD4D7, #7fe3c8);
   color: #06231c;
   font-size: 14px;
   font-weight: 800;
@@ -372,7 +371,7 @@ a {
   margin-left: auto;
   border-radius: 50%;
   background: var(--accent);
-  box-shadow: 0 0 0 0 rgba(0, 168, 132, 0.55);
+  box-shadow: 0 0 0 0 rgba(45, 212, 215, 0.55);
   animation: pulse 2.6s ease-out infinite;
 }
 
@@ -507,9 +506,9 @@ a {
   width: 33px;
   height: 33px;
   flex: none;
-  border: 1px solid rgba(0, 168, 132, 0.18);
+  border: 1px solid rgba(45, 212, 215, 0.18);
   border-radius: 10px;
-  background: rgba(0, 168, 132, 0.08);
+  background: rgba(45, 212, 215, 0.08);
   color: var(--accent);
 }
 
@@ -559,8 +558,8 @@ a {
   inset: 0;
   z-index: -1;
   background:
-    radial-gradient(620px 480px at 100% 0%, rgba(0, 168, 132, 0.075), transparent 66%),
-    radial-gradient(540px 520px at 0% 100%, rgba(0, 168, 132, 0.045), transparent 70%);
+    radial-gradient(620px 480px at 100% 0%, rgba(45, 212, 215, 0.075), transparent 66%),
+    radial-gradient(540px 520px at 0% 100%, rgba(45, 212, 215, 0.045), transparent 70%);
   pointer-events: none;
 }
 
@@ -716,7 +715,7 @@ a {
 .control:focus-within {
   border-color: var(--accent);
   background: #223039;
-  box-shadow: 0 0 0 3px rgba(0, 168, 132, 0.17);
+  box-shadow: 0 0 0 3px rgba(45, 212, 215, 0.17);
 }
 
 .control__icon {
@@ -931,7 +930,7 @@ a {
 
 .strength[data-score="4"] .strength__bars span {
   background: var(--accent);
-  box-shadow: 0 0 10px rgba(0, 168, 132, 0.45);
+  box-shadow: 0 0 10px rgba(45, 212, 215, 0.45);
 }
 
 .strength__row {
@@ -1003,7 +1002,7 @@ a {
 
 .strength__checks li[data-met="true"] .strength__dot {
   background: var(--accent);
-  box-shadow: 0 0 7px rgba(0, 168, 132, 0.55);
+  box-shadow: 0 0 7px rgba(45, 212, 215, 0.55);
 }
 
 /* Detection badge --------------------------------------------------------- */
@@ -1059,7 +1058,7 @@ a {
 
 .form-status--info {
   border-color: var(--accent-line);
-  background: rgba(0, 168, 132, 0.075);
+  background: rgba(45, 212, 215, 0.075);
   color: #c6efe4;
 }
 
@@ -1111,18 +1110,18 @@ a {
   margin-top: 3px;
   background: var(--accent);
   color: var(--accent-ink);
-  box-shadow: 0 10px 26px rgba(0, 168, 132, 0.18);
+  box-shadow: 0 10px 26px rgba(45, 212, 215, 0.18);
 }
 
 .btn--primary:not(:disabled):hover {
   background: var(--accent-bright);
-  box-shadow: 0 14px 30px rgba(0, 168, 132, 0.24);
+  box-shadow: 0 14px 30px rgba(45, 212, 215, 0.24);
   transform: translateY(-1px);
 }
 
 .btn--primary:not(:disabled):active {
   transform: translateY(0);
-  box-shadow: 0 8px 18px rgba(0, 168, 132, 0.18);
+  box-shadow: 0 8px 18px rgba(45, 212, 215, 0.18);
 }
 
 .btn:disabled {
@@ -1499,13 +1498,13 @@ a {
 
 @keyframes pulse {
   0% {
-    box-shadow: 0 0 0 0 rgba(0, 168, 132, 0.55);
+    box-shadow: 0 0 0 0 rgba(45, 212, 215, 0.55);
   }
   70% {
-    box-shadow: 0 0 0 8px rgba(0, 168, 132, 0);
+    box-shadow: 0 0 0 8px rgba(45, 212, 215, 0);
   }
   100% {
-    box-shadow: 0 0 0 0 rgba(0, 168, 132, 0);
+    box-shadow: 0 0 0 0 rgba(45, 212, 215, 0);
   }
 }
 
