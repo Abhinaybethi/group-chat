@@ -50,27 +50,28 @@ const VoiceRecognition = {
       const micBtn = $('voice-mic');
       const interimDisplay = $('voice-interim');
       if (interimDisplay) interimDisplay.textContent = interimText;
-      // Insert final text into composer (always, not gated by isListening)
+      // Insert final text into the message textarea (always, not gated by isListening)
       // This ensures transcription persists even after recognition ends
+      // and integrates with the existing message submission pipeline.
       if (finalText) {
-        // Insert at cursor position or at end of composer, preserving existing text
-        const composer = $('compose');
+        // Insert at cursor position or at end of the message textarea, preserving existing text
+        const messageInput = $('message');
         const selection = getSelectionText();
         if (selection) {
           // Selection exists: insert transcription after the selected text
-          const before = composer.value.slice(0, composer.selectionStart);
-          const after = composer.value.slice(composer.selectionEnd);
-          composer.value = before + selection + finalText + after;
-        } else if (composer.value) {
+          const before = messageInput.value.slice(0, messageInput.selectionStart);
+          const after = messageInput.value.slice(messageInput.selectionEnd);
+          messageInput.value = before + selection + finalText + after;
+        } else if (messageInput.value) {
           // Has existing text: append transcription at end
-          composer.value = composer.value + finalText;
+          messageInput.value = messageInput.value + finalText;
         } else {
           // No existing text: set transcription
-          composer.value = finalText;
+          messageInput.value = finalText;
         }
-        composer.focus();
-        composer.selectionStart = composer.value.length;
-        composer.selectionEnd = composer.value.length;
+        messageInput.focus();
+        messageInput.selectionStart = messageInput.value.length;
+        messageInput.selectionEnd = messageInput.value.length;
       }
     };
     this.recognition.onend = () => {
