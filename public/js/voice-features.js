@@ -72,6 +72,8 @@ const VoiceRecognition = {
         messageInput.focus();
         messageInput.selectionStart = messageInput.value.length;
         messageInput.selectionEnd = messageInput.value.length;
+        // Dispatch input event so chat.js resize() updates Send button state
+        messageInput.dispatchEvent(new Event('input', { bubbles: true }));
       }
     };
     this.recognition.onend = () => {
